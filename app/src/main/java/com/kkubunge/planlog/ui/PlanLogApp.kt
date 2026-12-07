@@ -5,14 +5,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kkubunge.planlog.data.PlanLogRepository
+import com.kkubunge.planlog.export.PdfExportResult
+import com.kkubunge.planlog.export.TripPdfExporter
 import com.kkubunge.planlog.maps.GoogleMapsLinkParser
 import com.kkubunge.planlog.maps.ParsedGoogleMapsPlace
 import com.kkubunge.planlog.model.SpotCategory
@@ -68,6 +77,23 @@ fun PlanLogApp(
     var isGeneratingAi by remember { mutableStateOf(false) }
     var aiErrorMessage by remember { mutableStateOf<String?>(null) }
     var parsedSharedPlace by remember { mutableStateOf<ParsedGoogleMapsPlace?>(null) }
+    var isExportingPdf by remember { mutableStateOf(false) }
+    var pdfExportResult by remember { mutableStateOf<Pair<String, PdfExportResult>?>(null) }
+    var pdfExportError by remember { mutableStateOf<String?>(null) }
+
+    fun exportTripAsPdf(trip: com.kkubunge.planlog.model.TripPlan) {
+        if (isExportingPdf) return
+        scope.launch {
+            isExportingPdf = true
+            pdfExportError = null
+            val res = TripPdfExporter.exportTripToPdf(context, trip, settings.defaultTravelMode)
+            isExportingPdf = false
+            res.fold(
+                onSuccess = { exported -> pdfExportResult = trip.title to exported },
+                onFailure = { err -> pdfExportError = err.message ?: "PDF 생성 중 오류가 발생했습니다." },
+            )
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (settings.autoCheckUpdates) {
@@ -111,6 +137,7 @@ fun PlanLogApp(
                         repository.updateTripMeta(tripId, title, dest, date, days, travelers, budget, colorIdx, notes)
                     },
                     onDeleteTrip = { tripId -> repository.deleteTrip(tripId) },
+                    onExportTripPdf = { trip -> exportTripAsPdf(trip) },
                     onGenerateAiTrip = { dest, date, days, travelers, themes, extra ->
                         scope.launch {
                             isGeneratingAi = true
@@ -183,6 +210,7 @@ fun PlanLogApp(
                         onAddRecommendedChecklist = { repository.addRecommendedChecklist(trip.id) },
                         onToggleChecklistItem = { itemId -> repository.toggleChecklistItem(trip.id, itemId) },
                         onDeleteChecklistItem = { itemId -> repository.deleteChecklistItem(trip.id, itemId) },
+                        onExportPdf = { exportTripAsPdf(trip) },
                     )
                 }
             }
@@ -223,6 +251,80 @@ fun PlanLogApp(
                     repository.upsertSpot(targetTripId, spot)
                     parsedSharedPlace = null
                     currentScreen = AppScreen.TripDetail(targetTripId)
+                },
+            )
+        }
+
+        if (isExportingPdf) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("일정표 PDF 생성 중", fontWeight = FontWeight.Bold) },
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                        Text("A4 여행 일정표 PDF를 만들고 있어요...")
+                    }
+                },
+                confirmButton = {},
+            )
+        }
+
+        pdfExportResult?.let { (tripTitle, result) ->
+            val kbText = String.format(java.util.Locale.US, "%.1f KB", result.fileSizeBytes / 1024.0)
+            AlertDialog(
+                onDismissRequest = { pdfExportResult = null },
+                title = { Text("PDF 내려받기 완료", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "저장 위치: ${result.savedLocationLabel}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "총 ${result.pageCount}페이지 · $kbText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            OutlinedButton(
+                                onClick = { TripPdfExporter.sharePdf(context, result.shareFilePath, tripTitle) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("공유")
+                            }
+                            Button(
+                                onClick = { TripPdfExporter.openPdf(context, result.shareFilePath) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("PDF 열기")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { pdfExportResult = null }) {
+                        Text("닫기")
+                    }
+                },
+            )
+        }
+
+        pdfExportError?.let { errMsg ->
+            AlertDialog(
+                onDismissRequest = { pdfExportError = null },
+                title = { Text("PDF 내려받기 실패", fontWeight = FontWeight.Bold) },
+                text = { Text(errMsg) },
+                confirmButton = {
+                    TextButton(onClick = { pdfExportError = null }) {
+                        Text("확인")
+                    }
                 },
             )
         }

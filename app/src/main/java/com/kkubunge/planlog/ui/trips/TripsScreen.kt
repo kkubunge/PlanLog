@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
@@ -112,6 +113,7 @@ fun TripsScreen(
         notes: String,
     ) -> Unit,
     onDeleteTrip: (String) -> Unit,
+    onExportTripPdf: (TripPlan) -> Unit,
     onGenerateAiTrip: (
         destination: String,
         startDate: String,
@@ -236,6 +238,7 @@ fun TripsScreen(
                     TripCard(
                         trip = trip,
                         onClick = { onOpenTrip(trip.id) },
+                        onExportPdf = { onExportTripPdf(trip) },
                         onEdit = { editingTrip = trip },
                         onDelete = { deletingTrip = trip },
                     )
@@ -379,6 +382,7 @@ private fun HeroPlannerCard(
 private fun TripCard(
     trip: TripPlan,
     onClick: () -> Unit,
+    onExportPdf: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -430,6 +434,14 @@ private fun TripCard(
                         )
                     }
                     Row {
+                        IconButton(onClick = onExportPdf, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.PictureAsPdf,
+                                contentDescription = "일정 PDF 내려받기",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Default.Edit,

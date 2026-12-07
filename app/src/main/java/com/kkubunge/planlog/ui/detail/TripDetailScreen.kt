@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.Button
@@ -118,6 +119,7 @@ fun TripDetailScreen(
     onAddRecommendedChecklist: () -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onDeleteChecklistItem: (String) -> Unit,
+    onExportPdf: () -> Unit,
 ) {
     val context = LocalContext.current
     // 0 = 전체 일차, 1..dayCount = 특정 일차
@@ -163,6 +165,13 @@ fun TripDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onExportPdf) {
+                        Icon(
+                            Icons.Default.PictureAsPdf,
+                            contentDescription = "일정 PDF 내려받기",
+                            tint = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
                     IconButton(
                         onClick = {
                             val routeSpots = if (selectedDay == 0) trip.spotsForDay(1) else displayedSpots
@@ -275,6 +284,7 @@ fun TripDetailScreen(
                         onAddRecommendedChecklist = onAddRecommendedChecklist,
                         onToggleChecklistItem = onToggleChecklistItem,
                         onDeleteChecklistItem = onDeleteChecklistItem,
+                        onExportPdf = onExportPdf,
                     )
                 }
             }
@@ -994,6 +1004,7 @@ private fun BudgetAndChecklistTab(
     onAddRecommendedChecklist: () -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onDeleteChecklistItem: (String) -> Unit,
+    onExportPdf: () -> Unit,
 ) {
     var newItemText by remember { mutableStateOf("") }
     val totalCost = trip.totalEstimatedCostWon
@@ -1004,6 +1015,16 @@ private fun BudgetAndChecklistTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            OutlinedButton(
+                onClick = onExportPdf,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("이 여행 일정표 PDF로 내려받기")
+            }
+        }
         item {
             ElevatedCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(
