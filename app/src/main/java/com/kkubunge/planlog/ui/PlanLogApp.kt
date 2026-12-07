@@ -1,0 +1,307 @@
+package com.kkubunge.planlog.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kkubunge.planlog.data.PlanLogRepository
+import com.kkubunge.planlog.maps.GoogleMapsLinkParser
+import com.kkubunge.planlog.maps.ParsedGoogleMapsPlace
+import com.kkubunge.planlog.model.SpotCategory
+import com.kkubunge.planlog.model.TravelSpot
+import com.kkubunge.planlog.network.AiTripPlannerClient
+import com.kkubunge.planlog.network.PlaceSearchClient
+import com.kkubunge.planlog.ui.detail.TripDetailScreen
+import com.kkubunge.planlog.ui.settings.SettingsScreen
+import com.kkubunge.planlog.ui.theme.PlanLogTheme
+import com.kkubunge.planlog.ui.trips.TripsScreen
+import com.kkubunge.planlog.update.AppUpdater
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+private sealed interface AppScreen {
+    data object Trips : AppScreen
+    data class TripDetail(val tripId: String) : AppScreen
+    data object Settings : AppScreen
+}
+
+@Composable
+fun PlanLogApp(
+    repository: PlanLogRepository,
+    updater: AppUpdater,
+    placeSearchClient: PlaceSearchClient,
+    aiTripPlannerClient: AiTripPlannerClient,
+    sharedTextFlow: StateFlow<SharedMapTextPayload?>,
+    onConsumeSharedText: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val trips by repository.trips.collectAsStateWithLifecycle()
+    val settings by repository.settings.collectAsStateWithLifecycle()
+    val updateState by updater.state.collectAsStateWithLifecycle()
+    val sharedPayload by sharedTextFlow.collectAsStateWithLifecycle()
+
+    var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Trips) }
+    var isGeneratingAi by remember { mutableStateOf(false) }
+    var aiErrorMessage by remember { mutableStateOf<String?>(null) }
+    var parsedSharedPlace by remember { mutableStateOf<ParsedGoogleMapsPlace?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (settings.autoCheckUpdates) {
+            updater.checkForUpdate(silentIfUpToDate = true)
+        }
+    }
+
+    LaunchedEffect(sharedPayload?.requestId) {
+        val payload = sharedPayload ?: return@LaunchedEffect
+        val parsed = GoogleMapsLinkParser.parseSharedText(payload.rawText)
+        onConsumeSharedText()
+        if (parsed != null) {
+            parsedSharedPlace = parsed
+        }
+    }
+
+    PlanLogTheme {
+        when (val screen = currentScreen) {
+            is AppScreen.Trips -> {
+                TripsScreen(
+                    trips = trips,
+                    updateState = updateState,
+                    skippedVersionCode = settings.skippedUpdateVersionCode,
+                    isGeneratingAi = isGeneratingAi,
+                    aiErrorMessage = aiErrorMessage,
+                    onOpenTrip = { tripId -> currentScreen = AppScreen.TripDetail(tripId) },
+                    onCreateTrip = { title, dest, date, days, travelers, budget, colorIdx, notes ->
+                        val created = repository.createTrip(
+                            title = title,
+                            destination = dest,
+                            startDate = date,
+                            dayCount = days,
+                            travelerCount = travelers,
+                            budgetWon = budget,
+                            coverColorIndex = colorIdx,
+                            notes = notes,
+                        )
+                        currentScreen = AppScreen.TripDetail(created.id)
+                    },
+                    onUpdateTrip = { tripId, title, dest, date, days, travelers, budget, colorIdx, notes ->
+                        repository.updateTripMeta(tripId, title, dest, date, days, travelers, budget, colorIdx, notes)
+                    },
+                    onDeleteTrip = { tripId -> repository.deleteTrip(tripId) },
+                    onGenerateAiTrip = { dest, date, days, travelers, themes, extra ->
+                        scope.launch {
+                            isGeneratingAi = true
+                            aiErrorMessage = null
+                            val result = aiTripPlannerClient.generateTripPlan(
+                                destination = dest,
+                                dayCount = days,
+                                travelerCount = travelers,
+                                themes = themes,
+                                extraRequest = extra,
+                                customApiKey = settings.customGeminiApiKey,
+                            )
+                            isGeneratingAi = false
+                            result.fold(
+                                onSuccess = { generated ->
+                                    val created = repository.createTrip(
+                                        title = generated.title,
+                                        destination = dest,
+                                        startDate = date,
+                                        dayCount = days,
+                                        travelerCount = travelers,
+                                        budgetWon = 0L,
+                                        coverColorIndex = (trips.size) % 5,
+                                        notes = generated.summary,
+                                        initialSpots = generated.spots,
+                                        initialChecklist = generated.checklist.ifEmpty {
+                                            PlanLogRepository.defaultChecklistItems()
+                                        },
+                                    )
+                                    currentScreen = AppScreen.TripDetail(created.id)
+                                },
+                                onFailure = { err ->
+                                    aiErrorMessage = err.message ?: "AI 일정 생성 중 오류가 발생했습니다."
+                                },
+                            )
+                        }
+                    },
+                    onClearAiError = { aiErrorMessage = null },
+                    onOpenSettings = { currentScreen = AppScreen.Settings },
+                    onStartUpdate = { updater.startDownloadAndInstall(it) },
+                    onRetryInstall = { info, path -> updater.triggerInstallAgain(info, path) },
+                    onOpenPermissionSettings = { updater.openUnknownSourcesSettings(context) },
+                    onSkipUpdateVersion = { code ->
+                        repository.updateSettings { it.copy(skippedUpdateVersionCode = code) }
+                    },
+                )
+            }
+
+            is AppScreen.TripDetail -> {
+                BackHandler { currentScreen = AppScreen.Trips }
+                val trip = trips.firstOrNull { it.id == screen.tripId }
+                if (trip == null) {
+                    currentScreen = AppScreen.Trips
+                } else {
+                    TripDetailScreen(
+                        trip = trip,
+                        travelMode = settings.defaultTravelMode,
+                        customTourApiKey = settings.customTourApiKey,
+                        placeSearchClient = placeSearchClient,
+                        onBack = { currentScreen = AppScreen.Trips },
+                        onUpdateTripMeta = { title, dest, date, days, travelers, budget, colorIdx, notes ->
+                            repository.updateTripMeta(trip.id, title, dest, date, days, travelers, budget, colorIdx, notes)
+                        },
+                        onAddDay = { repository.addDayToTrip(trip.id) },
+                        onUpsertSpot = { spot -> repository.upsertSpot(trip.id, spot) },
+                        onDeleteSpot = { spotId -> repository.deleteSpot(trip.id, spotId) },
+                        onToggleSpotCompleted = { spotId -> repository.toggleSpotCompleted(trip.id, spotId) },
+                        onMoveSpotOrder = { spotId, up -> repository.moveSpotOrder(trip.id, spotId, up) },
+                        onAddChecklistItem = { title -> repository.addChecklistItem(trip.id, title) },
+                        onAddRecommendedChecklist = { repository.addRecommendedChecklist(trip.id) },
+                        onToggleChecklistItem = { itemId -> repository.toggleChecklistItem(trip.id, itemId) },
+                        onDeleteChecklistItem = { itemId -> repository.deleteChecklistItem(trip.id, itemId) },
+                    )
+                }
+            }
+
+            is AppScreen.Settings -> {
+                BackHandler { currentScreen = AppScreen.Trips }
+                SettingsScreen(
+                    settings = settings,
+                    updateState = updateState,
+                    onBack = { currentScreen = AppScreen.Trips },
+                    onCheckUpdate = { updater.checkForUpdate(silentIfUpToDate = false) },
+                    onStartUpdate = { updater.startDownloadAndInstall(it) },
+                    onRetryInstall = { info, path -> updater.triggerInstallAgain(info, path) },
+                    onOpenPermissionSettings = { updater.openUnknownSourcesSettings(context) },
+                    onUpdateSettings = { repository.updateSettings(it) },
+                    onExportJson = { repository.exportTripsJson() },
+                    onImportJson = { repository.importTripsJson(it) },
+                    onResetData = { repository.resetAllData() },
+                )
+            }
+        }
+
+        parsedSharedPlace?.let { shared ->
+            SharedPlaceImportDialog(
+                shared = shared,
+                trips = trips,
+                onDismiss = { parsedSharedPlace = null },
+                onImport = { targetTripId, dayNum, customTitle ->
+                    val spot = TravelSpot(
+                        dayNumber = dayNum,
+                        title = customTitle.ifBlank { shared.title },
+                        category = SpotCategory.SIGHTSEEING,
+                        latitude = shared.latitude,
+                        longitude = shared.longitude,
+                        googleMapsUrl = shared.sourceUrl,
+                        memo = "Google Maps에서 공유됨",
+                    )
+                    repository.upsertSpot(targetTripId, spot)
+                    parsedSharedPlace = null
+                    currentScreen = AppScreen.TripDetail(targetTripId)
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SharedPlaceImportDialog(
+    shared: ParsedGoogleMapsPlace,
+    trips: List<com.kkubunge.planlog.model.TripPlan>,
+    onDismiss: () -> Unit,
+    onImport: (tripId: String, dayNumber: Int, title: String) -> Unit,
+) {
+    var title by remember(shared) { mutableStateOf(shared.title) }
+    var selectedTripId by remember(trips) { mutableStateOf(trips.firstOrNull()?.id.orEmpty()) }
+    val selectedTrip = trips.firstOrNull { it.id == selectedTripId }
+    var selectedDay by remember(selectedTripId) { mutableIntStateOf(1) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("구글 지도 장소 일정에 추가", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("장소 이름") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (shared.latitude != null && shared.longitude != null) {
+                    Text(
+                        text = String.format(java.util.Locale.US, "좌표 인식됨: %.5f, %.5f", shared.latitude, shared.longitude),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                if (trips.isEmpty()) {
+                    Text("먼저 여행을 하나 생성해 주세요.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("추가할 여행 선택", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        trips.forEach { t ->
+                            FilterChip(
+                                selected = t.id == selectedTripId,
+                                onClick = {
+                                    selectedTripId = t.id
+                                    selectedDay = 1
+                                },
+                                label = { Text(t.title) },
+                            )
+                        }
+                    }
+                    if (selectedTrip != null) {
+                        Text("일차 선택", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (d in 1..selectedTrip.dayCount) {
+                                FilterChip(
+                                    selected = d == selectedDay,
+                                    onClick = { selectedDay = d },
+                                    label = { Text("Day $d") },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = selectedTrip != null && title.trim().isNotEmpty(),
+                onClick = { onImport(selectedTripId, selectedDay, title.trim()) },
+            ) {
+                Text("일정에 추가")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        },
+    )
+}
