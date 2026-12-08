@@ -6,8 +6,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +71,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,12 +81,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -303,76 +311,125 @@ fun TripDetailScreen(
 
             when (currentTab) {
                 DetailSubTab.TIMELINE -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // 상단 접이식 동선 지도는 Pager 바깥에 배치해 지도 팬/줌 제스처와 좌우 스와이프가 충돌하지 않도록 함
-                        InlineMapHeaderCard(
-                            selectedDay = selectedDay,
-                            displayedSpots = displayedSpots,
-                            showInlineMap = showInlineMap,
-                            onToggleInlineMap = { showInlineMap = !showInlineMap },
-                            onExpandMapTab = { currentTab = DetailSubTab.MAP },
-                            onOpenGoogleRoute = {
-                                val target = if (selectedDay == 0) trip.spotsForDay(1) else displayedSpots
-                                val mode = target.firstOrNull()?.nextTravelMode ?: "transit"
-                                GoogleMapsHelper.openDayRoute(context, target, mode)
-                            },
-                            onOpenSpotMaps = { GoogleMapsHelper.openSpot(context, it) },
-                        )
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val density = LocalDensity.current
+                        val maxW = with(density) { maxWidth.toPx() }
+                        val maxH = with(density) { maxHeight.toPx() }
+                        val btnW = with(density) { 126.dp.toPx() }
+                        val btnH = with(density) { 46.dp.toPx() }
+                        val pad = with(density) { 14.dp.toPx() }
 
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                        ) { pageDay ->
-                            val pageSpots = remember(trip, pageDay) {
-                                if (pageDay == 0) {
-                                    (1..trip.dayCount).flatMap { day -> trip.spotsForDay(day) }
-                                } else {
-                                    trip.spotsForDay(pageDay)
+                        var btnOffsetX by remember(maxW) {
+                            mutableFloatStateOf((maxW - btnW - pad).coerceAtLeast(0f))
+                        }
+                        var btnOffsetY by remember(maxH) {
+                            mutableFloatStateOf((maxH - btnH - pad).coerceAtLeast(0f))
+                        }
+
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // 상단 접이식 동선 지도는 Pager 바깥에 배치해 지도 팬/줌 제스처와 좌우 스와이프가 충돌하지 않도록 함
+                            InlineMapHeaderCard(
+                                selectedDay = selectedDay,
+                                displayedSpots = displayedSpots,
+                                showInlineMap = showInlineMap,
+                                onToggleInlineMap = { showInlineMap = !showInlineMap },
+                            )
+
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                            ) { pageDay ->
+                                val pageSpots = remember(trip, pageDay) {
+                                    if (pageDay == 0) {
+                                        (1..trip.dayCount).flatMap { day -> trip.spotsForDay(day) }
+                                    } else {
+                                        trip.spotsForDay(pageDay)
+                                    }
                                 }
+                                TimelinePageContent(
+                                    trip = trip,
+                                    selectedDay = pageDay,
+                                    displayedSpots = pageSpots,
+                                    onAddSpotAtEnd = {
+                                        insertAtOrderIndex = null
+                                        editingSpot = null
+                                        showAddSpotSheet = true
+                                    },
+                                    onInsertSpotBetween = { targetDay, insertIdx ->
+                                        selectedDay = targetDay
+                                        insertAtOrderIndex = insertIdx
+                                        editingSpot = null
+                                        showAddSpotSheet = true
+                                    },
+                                    onEditSpot = { editingSpot = it },
+                                    onDeleteSpot = onDeleteSpot,
+                                    onToggleCompleted = onToggleSpotCompleted,
+                                    onChangeTravelMode = onChangeSpotTravelMode,
+                                    onMoveSpotOrder = onMoveSpotOrder,
+                                    onOpenSpotMaps = { GoogleMapsHelper.openSpot(context, it) },
+                                    onOpenDirections = { from, to ->
+                                        GoogleMapsHelper.openDirections(context, from, to, from.nextTravelMode)
+                                    },
+                                    onSaveSpotBookmark = { spot ->
+                                        onSaveBookmark(
+                                            SavedPlaceBookmark(
+                                                name = spot.title,
+                                                category = spot.category,
+                                                address = spot.address,
+                                                latitude = spot.latitude,
+                                                longitude = spot.longitude,
+                                                memo = spot.memo,
+                                                imageUrl = spot.imageUrl,
+                                                googleMapsUrl = spot.googleMapsUrl,
+                                            ),
+                                        )
+                                        Toast.makeText(context, "'${spot.title}' 북마크 저장됨", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onPreviewPhoto = { previewPhotoDataUrl = it },
+                                )
                             }
-                            TimelinePageContent(
-                                trip = trip,
-                                selectedDay = pageDay,
-                                displayedSpots = pageSpots,
-                                onAddSpotAtEnd = {
+                        }
+
+                        // 일정 탭에서만 보이며 사용자가 자유롭게 드래그 이동 가능한 장소 추가 버튼
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selectedDay > 0) TripDateUtils.dayColor(selectedDay) else MaterialTheme.colorScheme.primary,
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .offset { IntOffset(btnOffsetX.roundToInt(), btnOffsetY.roundToInt()) }
+                                .pointerInput(maxW, maxH) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        btnOffsetX = (btnOffsetX + dragAmount.x).coerceIn(8f, (maxW - btnW - 8f).coerceAtLeast(8f))
+                                        btnOffsetY = (btnOffsetY + dragAmount.y).coerceIn(8f, (maxH - btnH - 8f).coerceAtLeast(8f))
+                                    }
+                                }
+                                .clickable {
                                     insertAtOrderIndex = null
                                     editingSpot = null
                                     showAddSpotSheet = true
                                 },
-                                onInsertSpotBetween = { targetDay, insertIdx ->
-                                    selectedDay = targetDay
-                                    insertAtOrderIndex = insertIdx
-                                    editingSpot = null
-                                    showAddSpotSheet = true
-                                },
-                                onEditSpot = { editingSpot = it },
-                                onDeleteSpot = onDeleteSpot,
-                                onToggleCompleted = onToggleSpotCompleted,
-                                onChangeTravelMode = onChangeSpotTravelMode,
-                                onMoveSpotOrder = onMoveSpotOrder,
-                                onOpenSpotMaps = { GoogleMapsHelper.openSpot(context, it) },
-                                onOpenDirections = { from, to ->
-                                    GoogleMapsHelper.openDirections(context, from, to, from.nextTravelMode)
-                                },
-                                onSaveSpotBookmark = { spot ->
-                                    onSaveBookmark(
-                                        SavedPlaceBookmark(
-                                            name = spot.title,
-                                            category = spot.category,
-                                            address = spot.address,
-                                            latitude = spot.latitude,
-                                            longitude = spot.longitude,
-                                            memo = spot.memo,
-                                            imageUrl = spot.imageUrl,
-                                            googleMapsUrl = spot.googleMapsUrl,
-                                        ),
-                                    )
-                                    Toast.makeText(context, "'${spot.title}' 북마크 저장됨", Toast.LENGTH_SHORT).show()
-                                },
-                                onPreviewPhoto = { previewPhotoDataUrl = it },
-                            )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "장소 추가",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (selectedDay == 0) "장소 추가" else "Day $selectedDay 추가",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
                         }
                     }
                 }
@@ -497,16 +554,13 @@ private fun InlineMapHeaderCard(
     displayedSpots: List<TravelSpot>,
     showInlineMap: Boolean,
     onToggleInlineMap: () -> Unit,
-    onExpandMapTab: () -> Unit,
-    onOpenGoogleRoute: () -> Unit,
-    onOpenSpotMaps: (TravelSpot) -> Unit,
 ) {
     val coordSpots = remember(displayedSpots) { displayedSpots.filter { it.hasCoordinates } }
     ElevatedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -515,7 +569,7 @@ private fun InlineMapHeaderCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggleInlineMap)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -525,7 +579,7 @@ private fun InlineMapHeaderCard(
                         imageVector = Icons.Default.Map,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                     Text(
                         text = if (selectedDay == 0) "전체 동선 지도" else "Day $selectedDay 동선 지도",
@@ -538,40 +592,23 @@ private fun InlineMapHeaderCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onOpenGoogleRoute) {
-                        Text("구글맵 경로")
-                    }
-                    Icon(
-                        imageVector = if (showInlineMap) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = "지도 접기/펼치기",
-                    )
-                }
+                Icon(
+                    imageVector = if (showInlineMap) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = "지도 접기/펼치기",
+                )
             }
 
             AnimatedVisibility(visible = showInlineMap) {
-                Column {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(185.dp),
-                    ) {
-                        PlanLogMapView(
-                            spots = displayedSpots,
-                            onOpenInGoogleMaps = onOpenSpotMaps,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.End,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 2.dp),
-                    ) {
-                        TextButton(onClick = onExpandMapTab) {
-                            Text("지도 크게 보기 →")
-                        }
-                    }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(145.dp),
+                ) {
+                    PlanLogMapView(
+                        spots = displayedSpots,
+                        showSelectedOverlay = false,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         }
@@ -597,7 +634,7 @@ private fun DaySelectorBar(
     ) {
         LazyRow(
             state = listState,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
@@ -690,8 +727,8 @@ private fun TimelinePageContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 74.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (trip.notes.isNotBlank() && selectedDay <= 1) {
             item {
@@ -784,18 +821,6 @@ private fun TimelinePageContent(
                     )
                 }
             }
-            item {
-                OutlinedButton(
-                    onClick = onAddSpotAtEnd,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (selectedDay == 0) "장소 추가" else "Day $selectedDay 장소 추가")
-                }
-            }
         }
     }
 }
@@ -854,13 +879,13 @@ private fun SpotTimelineCard(
     onPreviewPhoto: (String) -> Unit,
 ) {
     ElevatedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(
@@ -892,7 +917,7 @@ private fun SpotTimelineCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

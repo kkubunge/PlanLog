@@ -186,6 +186,8 @@ fun PlanLogMapView(
     focusSpotId: String? = null,
     focusRequestKey: Int = 0,
     pickedPin: Pair<Double, Double>? = null,
+    pinFocusKey: Int = 0,
+    showSelectedOverlay: Boolean = true,
     onSpotClick: ((TravelSpot) -> Unit)? = null,
     onOpenInGoogleMaps: ((TravelSpot) -> Unit)? = null,
     onMapTap: ((Double, Double) -> Unit)? = null,
@@ -237,6 +239,15 @@ fun PlanLogMapView(
             centerWx = lngToWorldX(target.longitude!!)
             centerWy = latToWorldY(target.latitude!!)
             if (zoomLevel < 14.2) zoomLevel = 14.2
+        }
+
+        LaunchedEffect(pinFocusKey) {
+            val pin = pickedPin ?: return@LaunchedEffect
+            if (pinFocusKey > 0) {
+                centerWx = lngToWorldX(pin.second)
+                centerWy = latToWorldY(pin.first)
+                if (zoomLevel < 14.8) zoomLevel = 14.8
+            }
         }
 
         val tileZ = floor(zoomLevel).toInt().coerceIn(3, 18)
@@ -423,7 +434,7 @@ fun PlanLogMapView(
 
         // 선택된 스팟 말풍선 + 구글맵 바로 열기
         val activeSpot = validSpots.firstOrNull { it.id == activeSpotId }
-        if (activeSpot != null && onMapTap == null) {
+        if (showSelectedOverlay && activeSpot != null && onMapTap == null) {
             Surface(
                 color = Color(0xFF13202E).copy(alpha = 0.86f),
                 shape = RoundedCornerShape(12.dp),

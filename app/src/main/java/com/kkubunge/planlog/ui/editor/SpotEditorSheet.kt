@@ -16,12 +16,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -138,6 +142,7 @@ fun SpotEditorSheet(
     var showLinkDialog by remember { mutableStateOf(false) }
     var showBookmarkPicker by remember { mutableStateOf(false) }
     var linkStatusMessage by remember { mutableStateOf<String?>(null) }
+    var previewMapFocusKey by remember { mutableIntStateOf(0) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents(),
@@ -171,13 +176,16 @@ fun SpotEditorSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
             dismissOnBackPress = true,
             dismissOnClickOutside = false,
         ),
     ) {
         Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 TopAppBar(
+                    modifier = Modifier.statusBarsPadding(),
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
                             Icon(Icons.Default.Close, contentDescription = "닫기")
@@ -225,6 +233,7 @@ fun SpotEditorSheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .navigationBarsPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -266,7 +275,7 @@ fun SpotEditorSheet(
                     ) {
                         Icon(Icons.Default.AddLocationAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("지도 찍기", maxLines = 1)
+                        Text("지도에서 찾기", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { showLinkDialog = true },
@@ -312,6 +321,7 @@ fun SpotEditorSheet(
                                             if (item.latitude != null && item.longitude != null) {
                                                 latitude = item.latitude
                                                 longitude = item.longitude
+                                                previewMapFocusKey++
                                             }
                                             category = item.category
                                             if (item.imageUrl.isNotBlank()) imageUrl = item.imageUrl
@@ -420,11 +430,43 @@ fun SpotEditorSheet(
                 )
 
                 if (latitude != null && longitude != null) {
-                    Text(
-                        text = String.format(Locale.US, "GPS 좌표 연결됨: %.5f, %.5f", latitude, longitude),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "선택된 위치 (%.5f, %.5f)", latitude, longitude),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                )
+                                TextButton(onClick = { showMapPicker = true }) {
+                                    Text("지도에서 조정")
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(135.dp),
+                            ) {
+                                PlanLogMapView(
+                                    spots = emptyList(),
+                                    pickedPin = latitude!! to longitude!!,
+                                    pinFocusKey = previewMapFocusKey,
+                                    showSelectedOverlay = false,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 OutlinedTextField(
@@ -566,23 +608,22 @@ fun SpotEditorSheet(
 
     if (showMapPicker) {
         MapLocationPickerDialog(
+            initialQuery = searchQuery.ifBlank { title },
             initialLat = latitude ?: 37.5665,
             initialLng = longitude ?: 126.9780,
+            customTourApiKey = customTourApiKey,
+            placeSearchClient = placeSearchClient,
             onDismiss = { showMapPicker = false },
-            onConfirm = { pickedLat, pickedLng ->
-                latitude = pickedLat
-                longitude = pickedLng
+            onConfirm = { picked ->
+                latitude = picked.latitude
+                longitude = picked.longitude
+                previewMapFocusKey++
+                if (picked.address.isNotBlank()) address = picked.address
+                if (picked.name.isNotBlank() && title.isBlank()) title = picked.name
+                if (picked.category != null) category = picked.category
+                if (picked.imageUrl.isNotBlank() && imageUrl.isBlank()) imageUrl = picked.imageUrl
                 showMapPicker = false
-                scope.launch {
-                    val resolvedAddr = placeSearchClient.reverseGeocode(pickedLat, pickedLng)
-                    if (resolvedAddr.isNotBlank()) {
-                        address = resolvedAddr
-                        if (title.isBlank()) {
-                            title = resolvedAddr.substringAfterLast(" ").ifBlank { "지도 선택 장소" }
-                        }
-                    }
-                    linkStatusMessage = "지도에서 선택한 위치가 반영되었습니다."
-                }
+                linkStatusMessage = "지도에서 선택한 위치가 반영되었습니다."
             },
         )
     }
@@ -622,6 +663,7 @@ fun SpotEditorSheet(
                                 if (parsed.latitude != null && parsed.longitude != null) {
                                     latitude = parsed.latitude
                                     longitude = parsed.longitude
+                                    previewMapFocusKey++
                                     val resolvedAddr = placeSearchClient.reverseGeocode(parsed.latitude, parsed.longitude)
                                     if (resolvedAddr.isNotBlank() && address.isBlank()) {
                                         address = resolvedAddr
@@ -659,6 +701,7 @@ fun SpotEditorSheet(
                 if (bm.latitude != null && bm.longitude != null) {
                     latitude = bm.latitude
                     longitude = bm.longitude
+                    previewMapFocusKey++
                 }
                 if (bm.memo.isNotBlank()) memo = bm.memo
                 if (bm.imageUrl.isNotBlank()) imageUrl = bm.imageUrl
@@ -750,46 +793,218 @@ private fun BookmarkPickerDialog(
     )
 }
 
+data class PickedMapLocation(
+    val name: String,
+    val address: String,
+    val latitude: Double,
+    val longitude: Double,
+    val category: SpotCategory? = null,
+    val imageUrl: String = "",
+)
+
 @Composable
 fun MapLocationPickerDialog(
+    initialQuery: String = "",
     initialLat: Double,
     initialLng: Double,
+    customTourApiKey: String,
+    placeSearchClient: PlaceSearchClient,
     onDismiss: () -> Unit,
-    onConfirm: (Double, Double) -> Unit,
+    onConfirm: (PickedMapLocation) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var searchQuery by remember { mutableStateOf(initialQuery) }
+    var searchResults by remember { mutableStateOf<List<PlaceSearchResult>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+
     var pickedPin by remember { mutableStateOf(initialLat to initialLng) }
+    var pinFocusKey by remember { mutableIntStateOf(0) }
+    var selectedName by remember { mutableStateOf("") }
+    var selectedAddress by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<SpotCategory?>(null) }
+    var selectedImageUrl by remember { mutableStateOf("") }
+
+    fun runMapSearch() {
+        val q = searchQuery.trim()
+        if (q.length < 2) return
+        scope.launch {
+            isSearching = true
+            searchResults = placeSearchClient.searchPlaces(q, customTourApiKey)
+            isSearching = false
+            val firstWithCoord = searchResults.firstOrNull { it.latitude != null && it.longitude != null }
+            if (firstWithCoord != null) {
+                pickedPin = firstWithCoord.latitude!! to firstWithCoord.longitude!!
+                pinFocusKey++
+                selectedName = firstWithCoord.name
+                selectedAddress = firstWithCoord.address
+                selectedCategory = firstWithCoord.category
+                selectedImageUrl = firstWithCoord.imageUrl
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("지도에서 위치 찍기", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = String.format(Locale.US, "지도를 탭해 핀 이동 (%.5f, %.5f)", pickedPin.first, pickedPin.second),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "닫기")
                     }
-                    TextButton(onClick = onDismiss) { Text("취소") }
-                    Button(onClick = { onConfirm(pickedPin.first, pickedPin.second) }) { Text("이 위치 선택") }
+                    Text("지도에서 찾기", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = {
+                            onConfirm(
+                                PickedMapLocation(
+                                    name = selectedName,
+                                    address = selectedAddress,
+                                    latitude = pickedPin.first,
+                                    longitude = pickedPin.second,
+                                    category = selectedCategory,
+                                    imageUrl = selectedImageUrl,
+                                ),
+                            )
+                        },
+                    ) { Text("이 위치 선택") }
                 }
+
+                // 상단 지도 내 장소 검색바
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("장소·주소 검색 후 지도에서 확인") },
+                        singleLine = true,
+                        trailingIcon = {
+                            if (isSearching) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                IconButton(onClick = { runMapSearch() }) {
+                                    Icon(Icons.Default.Search, contentDescription = "검색")
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { runMapSearch() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (searchResults.isNotEmpty()) {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(145.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        items(searchResults.take(6)) { item ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (item.latitude != null && item.longitude != null) {
+                                            pickedPin = item.latitude to item.longitude
+                                            pinFocusKey++
+                                        }
+                                        selectedName = item.name
+                                        selectedAddress = item.address
+                                        selectedCategory = item.category
+                                        selectedImageUrl = item.imageUrl
+                                        searchResults = emptyList()
+                                    },
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = "${item.name} (${item.source})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (item.address.isNotBlank()) {
+                                        Text(
+                                            text = item.address,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     PlanLogMapView(
                         spots = emptyList(),
                         pickedPin = pickedPin,
-                        onMapTap = { lat, lng -> pickedPin = lat to lng },
+                        pinFocusKey = pinFocusKey,
+                        showSelectedOverlay = false,
+                        onMapTap = { lat, lng ->
+                            pickedPin = lat to lng
+                            scope.launch {
+                                val resolved = placeSearchClient.reverseGeocode(lat, lng)
+                                if (resolved.isNotBlank()) {
+                                    selectedAddress = resolved
+                                    if (selectedName.isBlank()) {
+                                        selectedName = resolved.substringAfterLast(" ")
+                                    }
+                                }
+                            }
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+
+                Surface(
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        Text(
+                            text = selectedName.ifBlank { "지도를 탭해 핀을 이동하세요" },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = selectedAddress.ifBlank {
+                                String.format(Locale.US, "좌표: %.5f, %.5f", pickedPin.first, pickedPin.second)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
