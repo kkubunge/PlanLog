@@ -1,7 +1,7 @@
 # 빌드 실패 로그
 
-- commit: `1b6ec189ef1181c690dd7059857701dee79a219e`
-- run: https://github.com/kkubunge/PlanLog/actions/runs/47768542440
+- commit: `48084eee23ad2646d5983d4373984d4b1eca2028`
+- run: https://github.com/kkubunge/PlanLog/actions/runs/48029940206
 
 ## 주요 오류 요약
 ```
@@ -9,19 +9,18 @@
 > Task :app:preBuild UP-TO-DATE
 > Task :app:preDebugBuild UP-TO-DATE
 > Task :app:generateDebugBuildConfig
-> Task :app:generateDebugResValues
+> Task :app:generateDebugResValues FROM-CACHE
 > Task :app:checkDebugAarMetadata
 > Task :app:mapDebugSourceSetPaths
-> Task :app:generateDebugResources
-> Task :app:packageDebugResources
-> Task :app:mergeDebugResources
+> Task :app:generateDebugResources FROM-CACHE
+> Task :app:mergeDebugResources FROM-CACHE
+> Task :app:packageDebugResources FROM-CACHE
+> Task :app:parseDebugLocalResources FROM-CACHE
 > Task :app:createDebugCompatibleScreenManifests
-> Task :app:extractDeepLinksDebug
-> Task :app:parseDebugLocalResources
+> Task :app:extractDeepLinksDebug FROM-CACHE
 > Task :app:processDebugMainManifest
 > Task :app:processDebugManifest
-> Task :app:processDebugManifestForPackage
-> Task :app:javaPreCompileDebug
+> Task :app:javaPreCompileDebug FROM-CACHE
 > Task :app:preDebugUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileDebugUnitTest FROM-CACHE
 > Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
@@ -29,15 +28,27 @@
 > Task :app:compileDebugShaders NO-SOURCE
 > Task :app:generateDebugAssets UP-TO-DATE
 > Task :app:mergeDebugAssets
-> Task :app:compressDebugAssets
-> Task :app:desugarDebugFileDependencies
-> Task :app:processDebugResources
+> Task :app:compressDebugAssets FROM-CACHE
+> Task :app:desugarDebugFileDependencies FROM-CACHE
+> Task :app:processDebugManifestForPackage
 > Task :app:checkDebugDuplicateClasses
-> Task :app:compileDebugKotlin
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/components/PlanLogMapView.kt:371:26 Unresolved reference 'offset'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/components/PlanLogMapView.kt:407:22 Unresolved reference 'offset'.
-> Task :app:mergeExtDexDebug
+> Task :app:processDebugResources
+> Task :app:mergeExtDexDebug FROM-CACHE
+> Task :app:mergeLibDexDebug FROM-CACHE
+> Task :app:mergeDebugJniLibFolders
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:mergeDebugNativeLibs
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:stripDebugDebugSymbols
 > Task :app:compileDebugKotlin FAILED
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/AiTripAssistantDialog.kt:272:38 Unresolved reference 'clip'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'aiChatHistory'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'isAiAssisting'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'canUndoAiApply'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onSendAiPrompt'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onApplyAiProposal'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onUndoAiApply'.
 FAILURE: Build failed with an exception.
 * What went wrong:
 > A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
@@ -50,35 +61,24 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 
 ## 전체 로그 끝부분 (400줄)
 ```
-
-Welcome to Gradle 8.9!
-
-Here are the highlights of this release:
- - Enhanced Error and Warning Messages
- - IDE Integration Improvements
- - Daemon JVM Information
-
-For more details see https://docs.gradle.org/8.9/release-notes.html
-
 To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
 Daemon will be stopped at the end of the build 
 > Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
 > Task :app:preBuild UP-TO-DATE
 > Task :app:preDebugBuild UP-TO-DATE
 > Task :app:generateDebugBuildConfig
-> Task :app:generateDebugResValues
+> Task :app:generateDebugResValues FROM-CACHE
 > Task :app:checkDebugAarMetadata
 > Task :app:mapDebugSourceSetPaths
-> Task :app:generateDebugResources
-> Task :app:packageDebugResources
-> Task :app:mergeDebugResources
+> Task :app:generateDebugResources FROM-CACHE
+> Task :app:mergeDebugResources FROM-CACHE
+> Task :app:packageDebugResources FROM-CACHE
+> Task :app:parseDebugLocalResources FROM-CACHE
 > Task :app:createDebugCompatibleScreenManifests
-> Task :app:extractDeepLinksDebug
-> Task :app:parseDebugLocalResources
+> Task :app:extractDeepLinksDebug FROM-CACHE
 > Task :app:processDebugMainManifest
 > Task :app:processDebugManifest
-> Task :app:processDebugManifestForPackage
-> Task :app:javaPreCompileDebug
+> Task :app:javaPreCompileDebug FROM-CACHE
 > Task :app:preDebugUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileDebugUnitTest FROM-CACHE
 > Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
@@ -86,18 +86,31 @@ Daemon will be stopped at the end of the build
 > Task :app:compileDebugShaders NO-SOURCE
 > Task :app:generateDebugAssets UP-TO-DATE
 > Task :app:mergeDebugAssets
-> Task :app:compressDebugAssets
-> Task :app:desugarDebugFileDependencies
-> Task :app:processDebugResources
+> Task :app:compressDebugAssets FROM-CACHE
+> Task :app:desugarDebugFileDependencies FROM-CACHE
+> Task :app:processDebugManifestForPackage
 > Task :app:checkDebugDuplicateClasses
+> Task :app:processDebugResources
+> Task :app:mergeExtDexDebug FROM-CACHE
+> Task :app:mergeLibDexDebug FROM-CACHE
+> Task :app:mergeDebugJniLibFolders
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:mergeDebugNativeLibs
+> Task :app:writeDebugSigningConfigVersions
 
-> Task :app:compileDebugKotlin
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/components/PlanLogMapView.kt:371:26 Unresolved reference 'offset'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/components/PlanLogMapView.kt:407:22 Unresolved reference 'offset'.
+> Task :app:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so.
 
-> Task :app:mergeExtDexDebug
 > Task :app:compileDebugKotlin FAILED
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build_apk-1796626953165.json
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/AiTripAssistantDialog.kt:272:38 Unresolved reference 'clip'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'aiChatHistory'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'isAiAssisting'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'canUndoAiApply'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onSendAiPrompt'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onApplyAiProposal'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onUndoAiApply'.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build_apk-1796722204370.json
 
 FAILURE: Build failed with an exception.
 
@@ -306,6 +319,6 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 2m 10s
-23 actionable tasks: 22 executed, 1 from cache
+BUILD FAILED in 21s
+30 actionable tasks: 18 executed, 12 from cache
 ```
