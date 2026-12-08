@@ -1,7 +1,7 @@
 # 빌드 실패 로그
 
-- commit: `48084eee23ad2646d5983d4373984d4b1eca2028`
-- run: https://github.com/kkubunge/PlanLog/actions/runs/48029940206
+- commit: `df389a52f2c2c6aa9a2a233696bf03140e5c5473`
+- run: https://github.com/kkubunge/PlanLog/actions/runs/48046563510
 
 ## 주요 오류 요약
 ```
@@ -9,8 +9,8 @@
 > Task :app:preBuild UP-TO-DATE
 > Task :app:preDebugBuild UP-TO-DATE
 > Task :app:generateDebugBuildConfig
-> Task :app:generateDebugResValues FROM-CACHE
 > Task :app:checkDebugAarMetadata
+> Task :app:generateDebugResValues FROM-CACHE
 > Task :app:mapDebugSourceSetPaths
 > Task :app:generateDebugResources FROM-CACHE
 > Task :app:mergeDebugResources FROM-CACHE
@@ -30,25 +30,20 @@
 > Task :app:mergeDebugAssets
 > Task :app:compressDebugAssets FROM-CACHE
 > Task :app:desugarDebugFileDependencies FROM-CACHE
-> Task :app:processDebugManifestForPackage
+> Task :app:mergeDebugJniLibFolders
 > Task :app:checkDebugDuplicateClasses
-> Task :app:processDebugResources
+> Task :app:mergeDebugNativeLibs
 > Task :app:mergeExtDexDebug FROM-CACHE
 > Task :app:mergeLibDexDebug FROM-CACHE
-> Task :app:mergeDebugJniLibFolders
 > Task :app:validateSigningDebug
 > Task :app:writeDebugAppMetadata
-> Task :app:mergeDebugNativeLibs
-> Task :app:writeDebugSigningConfigVersions
+> Task :app:processDebugManifestForPackage
 > Task :app:stripDebugDebugSymbols
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:processDebugResources
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/AiTripAssistantDialog.kt:272:38 Unresolved reference 'clip'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'aiChatHistory'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'isAiAssisting'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'canUndoAiApply'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onSendAiPrompt'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onApplyAiProposal'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onUndoAiApply'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/trips/TripsScreen.kt:772:39 Unresolved reference 'KeyboardOptions'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/trips/TripsScreen.kt:772:70 Unresolved reference 'KeyboardType'.
 FAILURE: Build failed with an exception.
 * What went wrong:
 > A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
@@ -67,8 +62,8 @@ Daemon will be stopped at the end of the build
 > Task :app:preBuild UP-TO-DATE
 > Task :app:preDebugBuild UP-TO-DATE
 > Task :app:generateDebugBuildConfig
-> Task :app:generateDebugResValues FROM-CACHE
 > Task :app:checkDebugAarMetadata
+> Task :app:generateDebugResValues FROM-CACHE
 > Task :app:mapDebugSourceSetPaths
 > Task :app:generateDebugResources FROM-CACHE
 > Task :app:mergeDebugResources FROM-CACHE
@@ -88,29 +83,25 @@ Daemon will be stopped at the end of the build
 > Task :app:mergeDebugAssets
 > Task :app:compressDebugAssets FROM-CACHE
 > Task :app:desugarDebugFileDependencies FROM-CACHE
-> Task :app:processDebugManifestForPackage
+> Task :app:mergeDebugJniLibFolders
 > Task :app:checkDebugDuplicateClasses
-> Task :app:processDebugResources
+> Task :app:mergeDebugNativeLibs
 > Task :app:mergeExtDexDebug FROM-CACHE
 > Task :app:mergeLibDexDebug FROM-CACHE
-> Task :app:mergeDebugJniLibFolders
 > Task :app:validateSigningDebug
 > Task :app:writeDebugAppMetadata
-> Task :app:mergeDebugNativeLibs
-> Task :app:writeDebugSigningConfigVersions
+> Task :app:processDebugManifestForPackage
 
 > Task :app:stripDebugDebugSymbols
 Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so.
 
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:processDebugResources
+
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/AiTripAssistantDialog.kt:272:38 Unresolved reference 'clip'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'aiChatHistory'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'isAiAssisting'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'canUndoAiApply'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onSendAiPrompt'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onApplyAiProposal'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/detail/TripDetailScreen.kt:399:25 No value passed for parameter 'onUndoAiApply'.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build_apk-1796722204370.json
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/trips/TripsScreen.kt:772:39 Unresolved reference 'KeyboardOptions'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/trips/TripsScreen.kt:772:70 Unresolved reference 'KeyboardType'.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build_apk-1796728061775.json
 
 FAILURE: Build failed with an exception.
 
@@ -319,6 +310,6 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 21s
+BUILD FAILED in 27s
 30 actionable tasks: 18 executed, 12 from cache
 ```
