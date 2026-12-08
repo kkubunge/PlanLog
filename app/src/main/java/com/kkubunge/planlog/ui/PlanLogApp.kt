@@ -41,6 +41,8 @@ import com.kkubunge.planlog.maps.GoogleMapsLinkParser
 import com.kkubunge.planlog.maps.ParsedGoogleMapsPlace
 import com.kkubunge.planlog.model.SpotCategory
 import com.kkubunge.planlog.model.TravelSpot
+import com.kkubunge.planlog.model.TripPlan
+import com.kkubunge.planlog.network.AiChatTurn
 import com.kkubunge.planlog.network.AiTripPlannerClient
 import com.kkubunge.planlog.network.PlaceSearchClient
 import com.kkubunge.planlog.ui.detail.TripDetailScreen
@@ -88,6 +90,9 @@ fun PlanLogApp(
     var isExportingPdf by remember { mutableStateOf(false) }
     var pdfExportResult by remember { mutableStateOf<Pair<String, PdfExportResult>?>(null) }
     var pdfExportError by remember { mutableStateOf<String?>(null) }
+    var aiChatByTripId by remember { mutableStateOf<Map<String, List<AiChatTurn>>>(emptyMap()) }
+    var isAiAssisting by remember { mutableStateOf(false) }
+    var undoSnapshotByTripId by remember { mutableStateOf<Map<String, TripPlan>>(emptyMap()) }
 
     fun exportTripAsPdf(trip: com.kkubunge.planlog.model.TripPlan) {
         if (isExportingPdf) return
@@ -245,6 +250,61 @@ fun PlanLogApp(
                         onToggleChecklistItem = { itemId -> repository.toggleChecklistItem(trip.id, itemId) },
                         onDeleteChecklistItem = { itemId -> repository.deleteChecklistItem(trip.id, itemId) },
                         onExportPdf = { exportTripAsPdf(trip) },
+                        aiChatHistory = aiChatByTripId[trip.id].orEmpty(),
+                        isAiAssisting = isAiAssisting,
+                        canUndoAiApply = undoSnapshotByTripId.containsKey(trip.id),
+                        onSendAiPrompt = { prompt, focusDay ->
+                            val currentHistory = aiChatByTripId[trip.id].orEmpty()
+                            val userTurn = AiChatTurn(isUser = true, message = prompt)
+                            val updatedWithUser = currentHistory + userTurn
+                            aiChatByTripId = aiChatByTripId + (trip.id to updatedWithUser)
+                            scope.launch {
+                                isAiAssisting = true
+                                val res = aiTripPlannerClient.assistRefineTrip(
+                                    currentTrip = trip,
+                                    selectedDay = focusDay,
+                                    history = currentHistory,
+                                    userPrompt = prompt,
+                                    customApiKey = settings.customGeminiApiKey,
+                                )
+                                isAiAssisting = false
+                                val aiTurn = res.fold(
+                                    onSuccess = { assist ->
+                                        AiChatTurn(
+                                            isUser = false,
+                                            message = assist.reply,
+                                            proposal = assist.proposal,
+                                        )
+                                    },
+                                    onFailure = { err ->
+                                        AiChatTurn(
+                                            isUser = false,
+                                            message = "요청 처리 중 오류가 발생했습니다: ${err.message ?: "알 수 없는 오류"}",
+                                        )
+                                    },
+                                )
+                                aiChatByTripId = aiChatByTripId + (trip.id to (updatedWithUser + aiTurn))
+                            }
+                        },
+                        onApplyAiProposal = { turnId, proposal ->
+                            val prevSnapshot = repository.applyAiRevision(trip.id, proposal)
+                            if (prevSnapshot != null) {
+                                undoSnapshotByTripId = undoSnapshotByTripId + (trip.id to prevSnapshot)
+                            }
+                            val updatedTurns = aiChatByTripId[trip.id].orEmpty().map {
+                                if (it.id == turnId) it.copy(isApplied = true) else it
+                            }
+                            aiChatByTripId = aiChatByTripId + (trip.id to updatedTurns)
+                            Toast.makeText(context, "AI 수정안이 일정에 적용되었습니다.", Toast.LENGTH_SHORT).show()
+                        },
+                        onUndoAiApply = {
+                            val prev = undoSnapshotByTripId[trip.id]
+                            if (prev != null) {
+                                repository.restoreTripSnapshot(prev)
+                                undoSnapshotByTripId = undoSnapshotByTripId - trip.id
+                                Toast.makeText(context, "AI 적용 직전 일정으로 되돌렸습니다.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                     )
                 }
             }

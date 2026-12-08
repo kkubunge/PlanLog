@@ -13,6 +13,7 @@ import com.kkubunge.planlog.model.SyncStatus
 import com.kkubunge.planlog.model.TravelSpot
 import com.kkubunge.planlog.model.TripPlan
 import com.kkubunge.planlog.model.TripSyncMeta
+import com.kkubunge.planlog.network.AiTripRevisionProposal
 import com.kkubunge.planlog.network.GitHubSyncClient
 import com.kkubunge.planlog.network.RepoConnectionInfo
 import com.kkubunge.planlog.util.TripDateUtils
@@ -245,6 +246,30 @@ class PlanLogRepository(
                 dayCount = (trip.dayCount + 1).coerceAtMost(30),
                 updatedAtMs = System.currentTimeMillis(),
             )
+        }
+    }
+
+    fun applyAiRevision(tripId: String, proposal: AiTripRevisionProposal): TripPlan? {
+        val previous = getTrip(tripId) ?: return null
+        updateTrip(tripId) { trip ->
+            val nextSpots = proposal.spots?.let { normalizeSpotOrder(it) } ?: trip.spots
+            val maxSpotDay = nextSpots.maxOfOrNull { it.dayNumber } ?: 1
+            val nextDayCount = maxOf(proposal.updatedDayCount ?: trip.dayCount, maxSpotDay).coerceIn(1, 30)
+            trip.copy(
+                title = proposal.updatedTitle?.takeIf { it.isNotBlank() } ?: trip.title,
+                notes = proposal.updatedNotes?.takeIf { it.isNotBlank() } ?: trip.notes,
+                dayCount = nextDayCount,
+                spots = nextSpots,
+                checklist = proposal.checklist ?: trip.checklist,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+        return previous
+    }
+
+    fun restoreTripSnapshot(snapshot: TripPlan) {
+        updateTrip(snapshot.id) {
+            snapshot.copy(updatedAtMs = System.currentTimeMillis())
         }
     }
 

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
@@ -90,6 +91,8 @@ import com.kkubunge.planlog.model.ChecklistItem
 import com.kkubunge.planlog.model.SavedPlaceBookmark
 import com.kkubunge.planlog.model.TravelSpot
 import com.kkubunge.planlog.model.TripPlan
+import com.kkubunge.planlog.network.AiChatTurn
+import com.kkubunge.planlog.network.AiTripRevisionProposal
 import com.kkubunge.planlog.network.PlaceSearchClient
 import com.kkubunge.planlog.ui.components.PlanLogMapView
 import com.kkubunge.planlog.ui.editor.SpotEditorSheet
@@ -136,6 +139,12 @@ fun TripDetailScreen(
     onToggleChecklistItem: (String) -> Unit,
     onDeleteChecklistItem: (String) -> Unit,
     onExportPdf: () -> Unit,
+    aiChatHistory: List<AiChatTurn>,
+    isAiAssisting: Boolean,
+    canUndoAiApply: Boolean,
+    onSendAiPrompt: (String, Int) -> Unit,
+    onApplyAiProposal: (String, AiTripRevisionProposal) -> Unit,
+    onUndoAiApply: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -148,6 +157,7 @@ fun TripDetailScreen(
     var showAddSpotSheet by remember { mutableStateOf(false) }
     var insertAtOrderIndex by remember { mutableStateOf<Int?>(null) }
     var previewPhotoDataUrl by remember { mutableStateOf<String?>(null) }
+    var showAiAssistant by remember { mutableStateOf(false) }
 
     val pageCount = trip.dayCount.coerceAtLeast(1) + 1
     val pagerState = rememberPagerState(
@@ -203,6 +213,13 @@ fun TripDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showAiAssistant = true }) {
+                        Icon(
+                            Icons.Default.AutoAwesome,
+                            contentDescription = "AI 일정 도우미",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     IconButton(
                         onClick = {
                             insertAtOrderIndex = null
@@ -421,6 +438,20 @@ fun TripDetailScreen(
                 editingSpot = null
                 insertAtOrderIndex = null
             },
+        )
+    }
+
+    if (showAiAssistant) {
+        AiTripAssistantDialog(
+            trip = trip,
+            selectedDay = selectedDay,
+            history = aiChatHistory,
+            isLoading = isAiAssisting,
+            canUndo = canUndoAiApply,
+            onSendPrompt = { prompt -> onSendAiPrompt(prompt, selectedDay) },
+            onApplyProposal = onApplyAiProposal,
+            onUndoLastApply = onUndoAiApply,
+            onDismiss = { showAiAssistant = false },
         )
     }
 
@@ -1258,6 +1289,12 @@ private fun BudgetAndChecklistTab(
     onToggleChecklistItem: (String) -> Unit,
     onDeleteChecklistItem: (String) -> Unit,
     onExportPdf: () -> Unit,
+    aiChatHistory: List<AiChatTurn>,
+    isAiAssisting: Boolean,
+    canUndoAiApply: Boolean,
+    onSendAiPrompt: (String, Int) -> Unit,
+    onApplyAiProposal: (String, AiTripRevisionProposal) -> Unit,
+    onUndoAiApply: () -> Unit,
 ) {
     var newItemText by remember { mutableStateOf("") }
     val totalCost = trip.totalEstimatedCostWon
