@@ -1289,12 +1289,6 @@ private fun BudgetAndChecklistTab(
     onToggleChecklistItem: (String) -> Unit,
     onDeleteChecklistItem: (String) -> Unit,
     onExportPdf: () -> Unit,
-    aiChatHistory: List<AiChatTurn>,
-    isAiAssisting: Boolean,
-    canUndoAiApply: Boolean,
-    onSendAiPrompt: (String, Int) -> Unit,
-    onApplyAiProposal: (String, AiTripRevisionProposal) -> Unit,
-    onUndoAiApply: () -> Unit,
 ) {
     var newItemText by remember { mutableStateOf("") }
     val totalCost = trip.totalEstimatedCostWon
