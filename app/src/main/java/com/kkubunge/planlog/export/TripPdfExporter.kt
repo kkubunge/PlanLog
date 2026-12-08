@@ -266,7 +266,7 @@ object TripPdfExporter {
                 val next = daySpots.getOrNull(idx + 1)
                 if (next != null) {
                     writer.ensureSpace(18f)
-                    drawConnectorLine(writer.canvas, writer.y, spot, next, travelMode)
+                    drawConnectorLine(writer.canvas, writer.y, spot, next, spot.nextTravelMode.ifBlank { travelMode })
                     writer.y += 16f
                 }
             }
@@ -437,7 +437,7 @@ object TripPdfExporter {
             textSize = 9f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val metaText = "${spot.startTime}  ·  ${spot.category.label}  ·  ${TripDateUtils.formatDuration(spot.durationMinutes)}"
+        val metaText = "${spot.startTime}  ·  ${spot.category.label}"
         canvas.drawText(metaText, contentX, curY + 9f, metaPaint)
         curY += 16f
 

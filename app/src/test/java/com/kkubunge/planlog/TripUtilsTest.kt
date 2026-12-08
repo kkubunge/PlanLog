@@ -25,6 +25,24 @@ class TripUtilsTest {
     }
 
     @Test
+    fun formatHoursMinutesAndMoveTextCheck() {
+        assertEquals("0:05", TripDateUtils.formatHoursMinutes(5))
+        assertEquals("1:25", TripDateUtils.formatHoursMinutes(85))
+
+        val walkText = GeoDistanceUtils.estimateMoveText(650, "walking")
+        assertTrue(walkText.contains("도보"))
+        assertTrue(walkText.contains("0:10"))
+
+        val driveText = GeoDistanceUtils.estimateMoveText(5500, "driving")
+        assertTrue(driveText.contains("차량"))
+        assertTrue(driveText.contains("0:10"))
+
+        val transitText = GeoDistanceUtils.estimateMoveText(420, "transit")
+        assertTrue(transitText.contains("대중교통"))
+        assertTrue(transitText.contains("0:04"))
+    }
+
+    @Test
     fun formatWonCheck() {
         assertEquals("0원", TripDateUtils.formatWon(0L))
         assertEquals("25,000원", TripDateUtils.formatWon(25000L))

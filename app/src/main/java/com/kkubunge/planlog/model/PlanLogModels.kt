@@ -32,6 +32,8 @@ data class TravelSpot(
     val imageUrl: String = "",
     val googleMapsUrl: String = "",
     val isCompleted: Boolean = false,
+    val nextTravelMode: String = "transit", // transit, driving, walking
+    val memoImages: List<String> = emptyList(), // data:image/jpeg;base64,...
 ) {
     val hasCoordinates: Boolean
         get() = latitude != null && longitude != null && !(latitude == 0.0 && longitude == 0.0)
@@ -95,6 +97,8 @@ data class TripSyncMeta(
     val pendingUploadIds: Set<String> = emptySet(),
     val pendingDeleteIds: Set<String> = emptySet(),
     val lastSyncedAtMs: Long = 0L,
+    val bookmarksRemoteSha: String = "",
+    val bookmarksPendingUpload: Boolean = false,
 )
 
 sealed interface SyncStatus {
@@ -106,9 +110,24 @@ sealed interface SyncStatus {
 }
 
 @Serializable
+data class SavedPlaceBookmark(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val category: SpotCategory = SpotCategory.SIGHTSEEING,
+    val address: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val memo: String = "",
+    val imageUrl: String = "",
+    val googleMapsUrl: String = "",
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+@Serializable
 data class PlanLogSnapshot(
     val trips: List<TripPlan> = emptyList(),
     val settings: AppSettings = AppSettings(),
+    val bookmarks: List<SavedPlaceBookmark> = emptyList(),
 )
 
 data class PlaceSearchResult(

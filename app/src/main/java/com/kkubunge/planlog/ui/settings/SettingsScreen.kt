@@ -103,12 +103,6 @@ fun SettingsScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    val travelModes = listOf(
-        "transit" to "대중교통",
-        "driving" to "자동차",
-        "walking" to "도보",
-    )
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -383,26 +377,6 @@ fun SettingsScreen(
                         onUpdateSettings { it.copy(autoCheckUpdates = enabled) }
                     },
                 )
-            }
-
-            item {
-                ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("구글맵 기본 길찾기 수단", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            travelModes.forEach { (mode, label) ->
-                                FilterChip(
-                                    selected = settings.defaultTravelMode == mode,
-                                    onClick = { onUpdateSettings { it.copy(defaultTravelMode = mode) } },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
-                    }
-                }
             }
 
             item {

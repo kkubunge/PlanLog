@@ -26,6 +26,7 @@
         </label>
         <button class="btn btn-primary" id="syncBtn">🔄 지금 동기화</button>
         <button class="btn" id="newTripBtn">＋ 새 여행</button>
+        <button class="btn" id="bookmarksBtn">⭐ 장소 북마크</button>
         <button class="btn" id="phoneConnectBtn">📱 폰 연결 / 북마크</button>
         <button class="btn" id="settingsBtn">⚙️ 연결 설정</button>
         <button class="btn btn-icon" id="themeBtn" title="라이트/다크 전환">🌙</button>
@@ -172,12 +173,12 @@
         <div class="search-row">
           <input id="mSpotGmapsLink" class="input" placeholder="구글맵 링크 붙여넣기 (좌표 자동 추출)" />
           <button class="btn" id="parseGmapsBtn">추출</button>
+          <button class="btn" id="loadBookmarkToSpotBtn">⭐ 북마크 불러오기</button>
         </div>
 
-        <div class="grid-3">
+        <div class="grid-2">
           <label class="field"><span>일차 (Day)</span><input id="mSpotDay" type="number" min="1" max="30" value="1" class="input" /></label>
           <label class="field"><span>시작 시간</span><input id="mSpotTime" type="time" value="10:00" class="input" /></label>
-          <label class="field"><span>체류(분)</span><input id="mSpotDuration" type="number" min="10" step="10" value="60" class="input" /></label>
         </div>
         <div class="grid-2">
           <label class="field"><span>장소명 *</span><input id="mSpotTitle" class="input" /></label>
@@ -201,8 +202,16 @@
           <label class="field"><span>예상 경비(원)</span><input id="mSpotCost" type="number" min="0" value="0" class="input" /></label>
         </div>
         <label class="field"><span>메모</span><textarea id="mSpotMemo" class="input" rows="2"></textarea></label>
+        <div class="field">
+          <span>메모 사진 첨부 (최대 6장)</span>
+          <div class="search-row">
+            <input id="mSpotMemoImgInput" type="file" accept="image/*" multiple class="input" />
+          </div>
+          <div id="mSpotMemoImgPreview" class="memo-img-preview"></div>
+        </div>
       </div>
       <div class="modal-foot">
+        <button class="btn" id="saveCurrentSpotBookmarkBtn">⭐ 북마크에 따로 저장</button>
         <button class="btn" data-close="spotModal">취소</button>
         <button class="btn btn-primary" id="saveSpotModalBtn">저장</button>
       </div>
@@ -259,6 +268,36 @@
       </div>
       <div class="modal-foot">
         <button class="btn btn-primary" data-close="phoneModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 장소 북마크 관리/불러오기 모달 -->
+  <div id="bookmarkModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="bookmarkModalTitle">저장된 장소 북마크</h3>
+        <button class="btn btn-icon" data-close="bookmarkModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <input id="bmSearchInput" class="input" placeholder="저장된 북마크 검색..." />
+        <div id="bmListContainer" class="search-results" style="max-height:300px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-primary" data-close="bookmarkModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 메모 사진 확대 모달 -->
+  <div id="photoLightbox" class="modal hidden">
+    <div class="modal-card" style="max-width:760px;">
+      <div class="modal-head">
+        <h3>첨부 사진</h3>
+        <button class="btn btn-icon" data-close="photoLightbox">✕</button>
+      </div>
+      <div class="modal-body" style="align-items:center;">
+        <img id="photoLightboxImg" src="" alt="첨부 사진" style="max-width:100%;max-height:72vh;border-radius:10px;" />
       </div>
     </div>
   </div>

@@ -73,6 +73,7 @@ fun PlanLogApp(
     val scope = rememberCoroutineScope()
 
     val trips by repository.trips.collectAsStateWithLifecycle()
+    val bookmarks by repository.bookmarks.collectAsStateWithLifecycle()
     val settings by repository.settings.collectAsStateWithLifecycle()
     val syncStatus by repository.syncStatus.collectAsStateWithLifecycle()
     val lastSyncedAt by repository.lastSyncedAt.collectAsStateWithLifecycle()
@@ -135,6 +136,9 @@ fun PlanLogApp(
             is AppScreen.Trips -> {
                 TripsScreen(
                     trips = trips,
+                    bookmarks = bookmarks,
+                    customTourApiKey = settings.customTourApiKey,
+                    placeSearchClient = placeSearchClient,
                     syncStatus = syncStatus,
                     lastSyncedAt = lastSyncedAt,
                     updateState = updateState,
@@ -145,6 +149,8 @@ fun PlanLogApp(
                     onSyncNow = {
                         scope.launch { repository.syncNow() }
                     },
+                    onSaveBookmark = { repository.addBookmark(it) },
+                    onDeleteBookmark = { repository.deleteBookmark(it) },
                     onCreateTrip = { title, dest, date, days, travelers, budget, colorIdx, notes ->
                         val created = repository.createTrip(
                             title = title,
@@ -219,9 +225,11 @@ fun PlanLogApp(
                 } else {
                     TripDetailScreen(
                         trip = trip,
-                        travelMode = settings.defaultTravelMode,
                         customTourApiKey = settings.customTourApiKey,
                         placeSearchClient = placeSearchClient,
+                        bookmarks = bookmarks,
+                        onSaveBookmark = { repository.addBookmark(it) },
+                        onDeleteBookmark = { repository.deleteBookmark(it) },
                         onBack = { currentScreen = AppScreen.Trips },
                         onUpdateTripMeta = { title, dest, date, days, travelers, budget, colorIdx, notes ->
                             repository.updateTripMeta(trip.id, title, dest, date, days, travelers, budget, colorIdx, notes)
@@ -230,6 +238,7 @@ fun PlanLogApp(
                         onUpsertSpot = { spot -> repository.upsertSpot(trip.id, spot) },
                         onDeleteSpot = { spotId -> repository.deleteSpot(trip.id, spotId) },
                         onToggleSpotCompleted = { spotId -> repository.toggleSpotCompleted(trip.id, spotId) },
+                        onChangeSpotTravelMode = { spotId, mode -> repository.updateSpotTravelMode(trip.id, spotId, mode) },
                         onMoveSpotOrder = { spotId, up -> repository.moveSpotOrder(trip.id, spotId, up) },
                         onAddChecklistItem = { title -> repository.addChecklistItem(trip.id, title) },
                         onAddRecommendedChecklist = { repository.addRecommendedChecklist(trip.id) },

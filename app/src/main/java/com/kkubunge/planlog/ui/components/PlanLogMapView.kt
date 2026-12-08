@@ -355,11 +355,16 @@ fun PlanLogMapView(
             }
         }
 
-        // 일차별 번호 마커
-        val dayCounters = mutableMapOf<Int, Int>()
+        // 일차별 번호 마커 (불변 맵으로 계산하여 재컴포지션 시 번호 변동 방지)
+        val spotSeqMap = remember(validSpots) {
+            buildMap {
+                validSpots.groupBy { it.dayNumber }.forEach { (_, list) ->
+                    list.forEachIndexed { idx, s -> put(s.id, idx + 1) }
+                }
+            }
+        }
         validSpots.forEach { spot ->
-            val seq = dayCounters.getOrDefault(spot.dayNumber, 0) + 1
-            dayCounters[spot.dayNumber] = seq
+            val seq = spotSeqMap[spot.id] ?: 1
 
             val px = (halfW + (lngToWorldX(spot.longitude!!) - centerWx) * worldSizePx).toFloat()
             val py = (halfH + (latToWorldY(spot.latitude!!) - centerWy) * worldSizePx).toFloat()

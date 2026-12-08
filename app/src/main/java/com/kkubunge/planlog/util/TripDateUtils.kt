@@ -92,16 +92,14 @@ object TripDateUtils {
         return formatWon(amount)
     }
 
-    fun formatDuration(minutes: Int): String {
+    fun formatHoursMinutes(minutes: Int): String {
         val m = minutes.coerceAtLeast(0)
         val hours = m / 60
         val rem = m % 60
-        return when {
-            hours > 0 && rem > 0 -> "${hours}시간 ${rem}분"
-            hours > 0 -> "${hours}시간"
-            else -> "${m}분"
-        }
+        return "$hours:${rem.toString().padStart(2, '0')}"
     }
+
+    fun formatDuration(minutes: Int): String = formatHoursMinutes(minutes)
 
     private val dayPalette = listOf(
         Color(0xFFE76F51), // Day 1 코랄

@@ -1,5 +1,6 @@
 package com.kkubunge.planlog.network
 
+import com.kkubunge.planlog.model.SavedPlaceBookmark
 import com.kkubunge.planlog.model.TripPlan
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -235,6 +236,62 @@ class GitHubSyncClient {
                 throw IllegalStateException(formatHttpError(resp.code, resp.body?.string()))
             }
         }
+    }
+
+    fun fetchBookmarksFile(
+        repo: String,
+        branch: String,
+        token: String,
+    ): Result<Pair<String, List<SavedPlaceBookmark>>?> = runCatching {
+        val normalized = normalizeRepo(repo)
+        val url = "https://api.github.com/repos/$normalized/contents/bookmarks.json?ref=${branch.trim()}"
+        val req = baseRequest(url, token).get().build()
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 404) return@runCatching null
+            if (!resp.isSuccessful) {
+                throw IllegalStateException(formatHttpError(resp.code, resp.body?.string()))
+            }
+            val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+            val sha = obj["sha"]?.jsonPrimitive?.content.orEmpty()
+            val base64Raw = obj["content"]?.jsonPrimitive?.content
+                ?.replace("\n", "")
+                ?.replace("\r", "")
+                .orEmpty()
+            val decoded = base64Raw.decodeBase64()?.utf8()
+                ?: throw IllegalStateException("북마크 Base64 디코딩 실패")
+            val list = json.decodeFromString<List<SavedPlaceBookmark>>(decoded)
+            sha to list
+        }
+    }
+
+    fun putBookmarksFile(
+        repo: String,
+        branch: String,
+        bookmarks: List<SavedPlaceBookmark>,
+        message: String,
+        token: String,
+        existingSha: String? = null,
+    ): Result<String> = runCatching {
+        val normalized = normalizeRepo(repo)
+        val url = "https://api.github.com/repos/$normalized/contents/bookmarks.json"
+        val contentBytes = json.encodeToString(bookmarks).toByteArray(Charsets.UTF_8)
+        val base64Content = contentBytes.toByteString().base64()
+
+        var shaToUse = existingSha?.takeIf { it.isNotBlank() }
+        if (shaToUse == null) {
+            shaToUse = fetchFileSha(normalized, branch, "bookmarks.json", token)
+        }
+
+        val firstAttempt = executePut(url, branch, base64Content, message, token, shaToUse)
+        if (firstAttempt.isSuccess) {
+            return@runCatching firstAttempt.getOrThrow()
+        }
+
+        val freshSha = fetchFileSha(normalized, branch, "bookmarks.json", token)
+        if (freshSha != null && freshSha != shaToUse) {
+            return@runCatching executePut(url, branch, base64Content, message, token, freshSha).getOrThrow()
+        }
+        throw firstAttempt.exceptionOrNull() ?: IllegalStateException("북마크 업로드 실패")
     }
 
     private fun executePut(

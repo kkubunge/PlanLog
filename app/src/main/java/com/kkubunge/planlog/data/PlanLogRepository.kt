@@ -6,6 +6,7 @@ import com.kkubunge.planlog.BuildConfig
 import com.kkubunge.planlog.model.AppSettings
 import com.kkubunge.planlog.model.ChecklistItem
 import com.kkubunge.planlog.model.PlanLogSnapshot
+import com.kkubunge.planlog.model.SavedPlaceBookmark
 import com.kkubunge.planlog.model.SetupPayload
 import com.kkubunge.planlog.model.SpotCategory
 import com.kkubunge.planlog.model.SyncStatus
@@ -62,6 +63,9 @@ class PlanLogRepository(
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
+    private val _bookmarks = MutableStateFlow<List<SavedPlaceBookmark>>(emptyList())
+    val bookmarks: StateFlow<List<SavedPlaceBookmark>> = _bookmarks.asStateFlow()
+
     private val _syncMeta = MutableStateFlow(TripSyncMeta())
 
     private val _syncStatus = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
@@ -103,6 +107,7 @@ class PlanLogRepository(
 
             if (parsed != null) {
                 _trips.value = parsed.trips.sortedByDescending { it.updatedAtMs }
+                _bookmarks.value = parsed.bookmarks.sortedByDescending { it.createdAtMs }
                 _settings.value = parsed.settings.let { s ->
                     s.copy(
                         syncRepo = s.syncRepo.ifBlank { BuildConfig.DEFAULT_DATA_REPO },
@@ -132,6 +137,7 @@ class PlanLogRepository(
         val snapshot = PlanLogSnapshot(
             trips = _trips.value,
             settings = _settings.value,
+            bookmarks = _bookmarks.value,
         )
         runCatching {
             val target = storageFile
@@ -278,6 +284,44 @@ class PlanLogRepository(
                 updatedAtMs = System.currentTimeMillis(),
             )
         }
+    }
+
+    fun updateSpotTravelMode(tripId: String, spotId: String, travelMode: String) {
+        val cleanMode = travelMode.takeIf { it in setOf("transit", "driving", "walking") } ?: "transit"
+        updateTrip(tripId) { trip ->
+            trip.copy(
+                spots = trip.spots.map {
+                    if (it.id == spotId) it.copy(nextTravelMode = cleanMode) else it
+                },
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    fun addBookmark(bookmark: SavedPlaceBookmark) {
+        val cleanName = bookmark.name.trim()
+        if (cleanName.isEmpty()) return
+        val normalized = bookmark.copy(
+            name = cleanName,
+            address = bookmark.address.trim(),
+            memo = bookmark.memo.trim(),
+        )
+        val existing = _bookmarks.value.filterNot {
+            it.id == normalized.id || (it.name.equals(cleanName, ignoreCase = true) && it.address == normalized.address)
+        }
+        _bookmarks.value = (listOf(normalized) + existing).sortedByDescending { it.createdAtMs }
+        persistSnapshot()
+        _syncMeta.value = _syncMeta.value.copy(bookmarksPendingUpload = true)
+        persistSyncMeta()
+        scheduleAutoPush()
+    }
+
+    fun deleteBookmark(bookmarkId: String) {
+        _bookmarks.value = _bookmarks.value.filterNot { it.id == bookmarkId }
+        persistSnapshot()
+        _syncMeta.value = _syncMeta.value.copy(bookmarksPendingUpload = true)
+        persistSyncMeta()
+        scheduleAutoPush()
     }
 
     fun moveSpotOrder(tripId: String, spotId: String, moveUp: Boolean) {
@@ -489,11 +533,49 @@ class PlanLogRepository(
 
                 val now = System.currentTimeMillis()
                 _trips.value = localMap.values.sortedByDescending { it.updatedAtMs }
+
+                // 6. 북마크(bookmarks.json) 양방향 동기화
+                var nextBookmarksSha = meta.bookmarksRemoteSha
+                var nextBookmarksPending = meta.bookmarksPendingUpload
+                val remoteBookmarksPair = syncClient.fetchBookmarksFile(repo, branch, token).getOrNull()
+                if (remoteBookmarksPair != null) {
+                    val (rSha, rList) = remoteBookmarksPair
+                    if (meta.bookmarksPendingUpload) {
+                        val merged = (_bookmarks.value + rList)
+                            .distinctBy { it.id }
+                            .sortedByDescending { it.createdAtMs }
+                        _bookmarks.value = merged
+                        nextBookmarksSha = syncClient.putBookmarksFile(
+                            repo = repo,
+                            branch = branch,
+                            bookmarks = merged,
+                            message = "Sync bookmarks from ${currentSettings.deviceName}",
+                            token = token,
+                            existingSha = rSha,
+                        ).getOrDefault(rSha)
+                        nextBookmarksPending = false
+                    } else if (rSha != meta.bookmarksRemoteSha) {
+                        _bookmarks.value = rList.sortedByDescending { it.createdAtMs }
+                        nextBookmarksSha = rSha
+                    }
+                } else if (_bookmarks.value.isNotEmpty() || meta.bookmarksPendingUpload) {
+                    nextBookmarksSha = syncClient.putBookmarksFile(
+                        repo = repo,
+                        branch = branch,
+                        bookmarks = _bookmarks.value,
+                        message = "Create bookmarks from ${currentSettings.deviceName}",
+                        token = token,
+                    ).getOrDefault("")
+                    nextBookmarksPending = false
+                }
+
                 persistSnapshot()
 
                 _syncMeta.value = meta.copy(
                     remoteShas = newRemoteShas,
                     lastSyncedAtMs = now,
+                    bookmarksRemoteSha = nextBookmarksSha,
+                    bookmarksPendingUpload = nextBookmarksPending,
                 )
                 persistSyncMeta()
 

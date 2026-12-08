@@ -1,6 +1,7 @@
 (() => {
   const STORAGE_KEY = "planlog_web_settings_v1";
   const CACHE_KEY = "planlog_web_trips_v1";
+  const BOOKMARKS_CACHE_KEY = "planlog_web_bookmarks_v1";
   const DEFAULT_REPO = "kkubunge/PlanLog-Data";
   const DEFAULT_BRANCH = "main";
   const WEB_BASE_URL = "https://kkubunge.github.io/PlanLog/";
@@ -20,12 +21,16 @@
 
   let settings = loadSettings();
   let trips = loadCachedTrips();
+  let bookmarks = loadCachedBookmarks();
+  let bookmarksRemoteSha = null;
   let remoteShas = {};
   let selectedTripId = trips[0]?.id || null;
   let selectedDay = 1; // 0 = 전체
   let activeView = "timeline";
   let editingTripId = null;
   let editingSpotId = null;
+  let editingSpotMemoImages = [];
+  let bookmarkPickMode = false;
   let isSyncing = false;
   let mapInstance = null;
   let mapLayerGroup = null;
@@ -133,6 +138,37 @@
   function persistCachedTrips() {
     trips.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
     localStorage.setItem(CACHE_KEY, JSON.stringify(trips));
+  }
+  function loadCachedBookmarks() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(BOOKMARKS_CACHE_KEY) || "[]");
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  function persistCachedBookmarks() {
+    bookmarks.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+    localStorage.setItem(BOOKMARKS_CACHE_KEY, JSON.stringify(bookmarks));
+  }
+
+  function formatHoursMinutes(minutes) {
+    const m = Math.max(0, Math.round(minutes || 0));
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return `${h}:${String(rem).padStart(2, "0")}`;
+  }
+
+  function estimateMoveText(meters, travelMode) {
+    const dist = meters < 1000 ? `${meters}m` : (meters >= 10000 ? `${Math.round(meters / 1000)}km` : `${(meters / 1000).toFixed(1)}km`);
+    const mode = ["transit", "driving", "walking"].includes(travelMode) ? travelMode : "transit";
+    const mins = mode === "walking"
+      ? Math.max(1, Math.round(meters / 65))
+      : mode === "driving"
+        ? Math.max(3, Math.round(meters / 550))
+        : Math.max(4, Math.round(meters / 420));
+    const modeLabel = mode === "walking" ? "도보" : mode === "driving" ? "차량" : "대중교통";
+    return `${dist} · ${modeLabel} 약 ${formatHoursMinutes(mins)}`;
   }
 
   function toast(msg) {
@@ -256,6 +292,19 @@
         selectedTripId = trips[0]?.id || null;
       }
 
+      // 북마크(bookmarks.json) 동기화
+      try {
+        const bmRes = await ghFetch(`https://api.github.com/repos/${repo}/contents/bookmarks.json?ref=${branch}`);
+        if (bmRes?.content) {
+          bookmarksRemoteSha = bmRes.sha || null;
+          const remoteBm = JSON.parse(base64ToText(bmRes.content));
+          if (Array.isArray(remoteBm)) {
+            bookmarks = remoteBm;
+            persistCachedBookmarks();
+          }
+        }
+      } catch (_) {}
+
       const nowStr = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
       $("syncStatusText").textContent = `동기화 완료 · ${nowStr} (${trips.length}개 여행)`;
       renderAll();
@@ -321,6 +370,32 @@
       body: JSON.stringify({ message: `Delete trip ${tripId}`, sha, branch }),
     });
     delete remoteShas[tripId];
+  }
+
+  async function pushBookmarksToRemote() {
+    persistCachedBookmarks();
+    if (!settings.token || !settings.repo) return;
+    const repo = settings.repo.trim();
+    const branch = settings.branch.trim() || "main";
+    const url = `https://api.github.com/repos/${repo}/contents/bookmarks.json`;
+    let sha = bookmarksRemoteSha;
+    if (!sha) {
+      try {
+        const cur = await ghFetch(`${url}?ref=${branch}`);
+        sha = cur.sha;
+      } catch (_) {}
+    }
+    const res = await ghFetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: `Sync bookmarks from ${settings.deviceName}`,
+        content: textToBase64(JSON.stringify(bookmarks, null, 2)),
+        branch,
+        ...(sha ? { sha } : {}),
+      }),
+    });
+    if (res?.content?.sha) bookmarksRemoteSha = res.content.sha;
   }
 
   async function saveTripAndSync(trip) {
@@ -473,17 +548,18 @@
             <div class="spot-top-row">
               <div>
                 <span class="spot-cat" style="color:${color}">${CATEGORY_LABELS[spot.category] || "관광지"}</span>
-                <span class="small muted">${spot.durationMinutes || 60}분</span>
               </div>
               <input type="checkbox" ${spot.isCompleted ? "checked" : ""} class="no-print" />
             </div>
             <div class="spot-title ${spot.isCompleted ? "done" : ""}">${escapeHtml(spot.title)}</div>
             ${spot.address ? `<div class="spot-sub">${escapeHtml(spot.address)}</div>` : ""}
             ${spot.memo ? `<div class="spot-memo">${escapeHtml(spot.memo)}</div>` : ""}
+            ${(spot.memoImages && spot.memoImages.length) ? `<div class="spot-memo-imgs">${spot.memoImages.map((src) => `<div class="memo-thumb-wrap"><img src="${src}" alt="메모 사진" data-zoom-img /></div>`).join("")}</div>` : ""}
             ${spot.estimatedCostWon > 0 ? `<div class="spot-cost">예상 경비: ${formatWon(spot.estimatedCostWon)}</div>` : ""}
             <div class="spot-actions no-print">
               <button class="btn btn-sm" data-act="gmaps">🗺️ 구글맵</button>
               <div>
+                <button class="btn btn-sm" data-act="bm" title="북마크에 저장">⭐</button>
                 <button class="btn btn-sm" data-act="up">↑</button>
                 <button class="btn btn-sm" data-act="down">↓</button>
                 <button class="btn btn-sm" data-act="edit">수정</button>
@@ -493,11 +569,32 @@
           </div>
         `;
 
+        card.querySelectorAll("[data-zoom-img]").forEach((imgEl) => {
+          imgEl.onclick = () => {
+            $("photoLightboxImg").src = imgEl.src;
+            $("photoLightbox").classList.remove("hidden");
+          };
+        });
         card.querySelector("input[type=checkbox]").onchange = async () => {
           spot.isCompleted = !spot.isCompleted;
           await saveTripAndSync(trip);
         };
         card.querySelector('[data-act="gmaps"]').onclick = () => openSpotGoogleMaps(spot);
+        card.querySelector('[data-act="bm"]').onclick = async () => {
+          await addBookmarkItem({
+            id: uuid(),
+            name: spot.title,
+            category: spot.category || "SIGHTSEEING",
+            address: spot.address || "",
+            latitude: spot.latitude ?? null,
+            longitude: spot.longitude ?? null,
+            memo: spot.memo || "",
+            imageUrl: spot.imageUrl || "",
+            googleMapsUrl: spot.googleMapsUrl || "",
+            createdAtMs: Date.now(),
+          });
+          toast(`'${spot.title}' 북마크 저장 완료`);
+        };
         card.querySelector('[data-act="up"]').onclick = () => moveSpot(trip, spot, -1);
         card.querySelector('[data-act="down"]').onclick = () => moveSpot(trip, spot, 1);
         card.querySelector('[data-act="edit"]').onclick = () => openSpotModal(spot);
@@ -509,13 +606,30 @@
 
         const nextSpot = daySpots[idx + 1];
         if (nextSpot) {
+          const activeMode = spot.nextTravelMode || "transit";
           const conn = document.createElement("div");
           conn.className = "connector-row";
           const dist = (spot.latitude && spot.longitude && nextSpot.latitude && nextSpot.longitude)
-            ? `${haversineMeters(spot.latitude, spot.longitude, nextSpot.latitude, nextSpot.longitude).toLocaleString()}m 이동`
-            : "다음 장소 이동";
-          conn.innerHTML = `<span>↓ ${dist}</span><button class="btn btn-sm no-print">구글맵 길찾기</button>`;
-          conn.querySelector("button").onclick = () => openDirectionsGoogleMaps(spot, nextSpot);
+            ? estimateMoveText(haversineMeters(spot.latitude, spot.longitude, nextSpot.latitude, nextSpot.longitude), activeMode)
+            : (activeMode === "driving" ? "차량 이동" : activeMode === "walking" ? "도보 이동" : "대중교통 이동");
+          conn.innerHTML = `
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span>↓ ${dist}</span>
+              <span class="mode-pills no-print">
+                <button class="mode-pill ${activeMode === "transit" ? "active" : ""}" data-mode="transit">대중교통</button>
+                <button class="mode-pill ${activeMode === "driving" ? "active" : ""}" data-mode="driving">차량</button>
+                <button class="mode-pill ${activeMode === "walking" ? "active" : ""}" data-mode="walking">도보</button>
+              </span>
+            </div>
+            <button class="btn btn-sm no-print" data-dir>구글맵 길찾기</button>
+          `;
+          conn.querySelectorAll("[data-mode]").forEach((mBtn) => {
+            mBtn.onclick = async () => {
+              spot.nextTravelMode = mBtn.dataset.mode;
+              await saveTripAndSync(trip);
+            };
+          });
+          conn.querySelector("[data-dir]").onclick = () => openDirectionsGoogleMaps(spot, nextSpot);
           listEl.appendChild(conn);
         }
       });
@@ -673,7 +787,8 @@
   function openDirectionsGoogleMaps(from, to) {
     const o = (from.latitude && from.longitude) ? `${from.latitude},${from.longitude}` : encodeURIComponent(from.title);
     const d = (to.latitude && to.longitude) ? `${to.latitude},${to.longitude}` : encodeURIComponent(to.title);
-    window.open(`https://www.google.com/maps/dir/?api=1&origin=${o}&destination=${d}&travelmode=transit`, "_blank");
+    const mode = ["transit", "driving", "walking"].includes(from.nextTravelMode) ? from.nextTravelMode : "transit";
+    window.open(`https://www.google.com/maps/dir/?api=1&origin=${o}&destination=${d}&travelmode=${mode}`, "_blank");
   }
 
   function openDayRouteGoogleMaps() {
@@ -686,7 +801,8 @@
     const origin = encodeURIComponent(q(list[0]));
     const dest = encodeURIComponent(q(list[list.length - 1]));
     const wp = list.slice(1, -1).slice(0, 9).map((s) => q(s)).join("|");
-    const url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}${wp ? `&waypoints=${encodeURIComponent(wp)}` : ""}&travelmode=transit`;
+    const mode = ["transit", "driving", "walking"].includes(list[0].nextTravelMode) ? list[0].nextTravelMode : "transit";
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}${wp ? `&waypoints=${encodeURIComponent(wp)}` : ""}&travelmode=${mode}`;
     window.open(url, "_blank");
   }
 
@@ -709,13 +825,13 @@
     const trip = currentTrip();
     if (!trip) return;
     editingSpotId = spot ? spot.id : null;
+    editingSpotMemoImages = [...(spot?.memoImages || [])];
     $("spotModalTitle").textContent = spot ? "장소 수정" : "장소 추가";
     $("mSpotSearch").value = "";
     $("spotSearchResults").classList.add("hidden");
     $("mSpotGmapsLink").value = "";
     $("mSpotDay").value = spot?.dayNumber || (selectedDay > 0 ? selectedDay : 1);
     $("mSpotTime").value = spot?.startTime || "10:00";
-    $("mSpotDuration").value = spot?.durationMinutes || 60;
     $("mSpotTitle").value = spot?.title || "";
     $("mSpotCategory").value = spot?.category || "SIGHTSEEING";
     $("mSpotAddress").value = spot?.address || "";
@@ -723,7 +839,108 @@
     $("mSpotLng").value = spot?.longitude ?? "";
     $("mSpotCost").value = spot?.estimatedCostWon || 0;
     $("mSpotMemo").value = spot?.memo || "";
+    $("mSpotMemoImgInput").value = "";
+    renderSpotMemoImgPreview();
     $("spotModal").classList.remove("hidden");
+  }
+
+  function renderSpotMemoImgPreview() {
+    const box = $("mSpotMemoImgPreview");
+    box.innerHTML = "";
+    editingSpotMemoImages.forEach((src, idx) => {
+      const wrap = document.createElement("div");
+      wrap.className = "memo-thumb-wrap";
+      wrap.innerHTML = `<img src="${src}" alt="첨부" /><button class="memo-thumb-del" type="button">✕</button>`;
+      wrap.querySelector("button").onclick = () => {
+        editingSpotMemoImages.splice(idx, 1);
+        renderSpotMemoImgPreview();
+      };
+      box.appendChild(wrap);
+    });
+  }
+
+  async function compressImageFileToDataUrl(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 960;
+          const ratio = Math.min(maxDim / img.width, maxDim / img.height, 1);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * ratio));
+          canvas.height = Math.max(1, Math.round(img.height * ratio));
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL("image/jpeg", 0.75));
+        };
+        img.onerror = () => resolve(null);
+        img.src = reader.result;
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addBookmarkItem(item) {
+    bookmarks = bookmarks.filter((b) => !(b.name.toLowerCase() === item.name.toLowerCase() && (b.address || "") === (item.address || "")));
+    bookmarks.unshift(item);
+    try { await pushBookmarksToRemote(); } catch (_) {}
+  }
+
+  function openBookmarkModal(pickMode = false) {
+    bookmarkPickMode = pickMode;
+    $("bookmarkModalTitle").textContent = pickMode ? "북마크에서 장소 불러오기" : `저장된 장소 북마크 (${bookmarks.length})`;
+    $("bmSearchInput").value = "";
+    renderBookmarkList();
+    $("bookmarkModal").classList.remove("hidden");
+  }
+
+  function renderBookmarkList() {
+    const q = $("bmSearchInput").value.trim().toLowerCase();
+    const el = $("bmListContainer");
+    el.innerHTML = "";
+    const filtered = bookmarks.filter((b) => !q || (b.name || "").toLowerCase().includes(q) || (b.address || "").toLowerCase().includes(q));
+    if (!filtered.length) {
+      el.innerHTML = `<div class="search-result-item muted">저장된 장소 북마크가 없습니다.</div>`;
+      return;
+    }
+    for (const bm of filtered) {
+      const row = document.createElement("div");
+      row.className = "search-result-item";
+      row.style.display = "flex";
+      row.style.justifyContent = "space-between";
+      row.style.alignItems = "center";
+      row.innerHTML = `
+        <div style="flex:1;min-width:0;">
+          <strong>${escapeHtml(bm.name)}</strong>
+          <div class="small muted">${escapeHtml(CATEGORY_LABELS[bm.category] || "관광지")}${bm.address ? " · " + escapeHtml(bm.address) : ""}</div>
+        </div>
+        <div style="display:flex;gap:4px;">
+          ${bookmarkPickMode ? `<button class="btn btn-sm btn-primary" data-pick>불러오기</button>` : `<button class="btn btn-sm" data-map>구글맵</button>`}
+          <button class="btn btn-sm" data-del>삭제</button>
+        </div>
+      `;
+      if (bookmarkPickMode) {
+        row.querySelector("[data-pick]").onclick = () => {
+          $("mSpotTitle").value = bm.name || "";
+          $("mSpotCategory").value = bm.category || "SIGHTSEEING";
+          $("mSpotAddress").value = bm.address || "";
+          $("mSpotLat").value = bm.latitude ?? "";
+          $("mSpotLng").value = bm.longitude ?? "";
+          $("mSpotMemo").value = bm.memo || "";
+          $("bookmarkModal").classList.add("hidden");
+          toast(`'${bm.name}' 북마크를 불러왔습니다.`);
+        };
+      } else {
+        row.querySelector("[data-map]").onclick = () => openSpotGoogleMaps({ title: bm.name, address: bm.address, latitude: bm.latitude, longitude: bm.longitude });
+      }
+      row.querySelector("[data-del]").onclick = async () => {
+        bookmarks = bookmarks.filter((x) => x.id !== bm.id);
+        renderBookmarkList();
+        try { await pushBookmarksToRemote(); } catch (_) {}
+      };
+      el.appendChild(row);
+    }
   }
 
   function openPhoneModal() {
@@ -768,6 +985,38 @@
   $("printPdfBtn").onclick = () => window.print();
   $("openDayGoogleRouteBtn").onclick = openDayRouteGoogleMaps;
   $("addSpotBtn").onclick = () => openSpotModal(null);
+  $("bookmarksBtn").onclick = () => openBookmarkModal(false);
+  $("loadBookmarkToSpotBtn").onclick = () => openBookmarkModal(true);
+  $("bmSearchInput").oninput = renderBookmarkList;
+  $("mSpotMemoImgInput").onchange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    const remain = Math.max(0, 6 - editingSpotMemoImages.length);
+    for (const f of files.slice(0, remain)) {
+      const url = await compressImageFileToDataUrl(f);
+      if (url) editingSpotMemoImages.push(url);
+    }
+    renderSpotMemoImgPreview();
+    e.target.value = "";
+  };
+  $("saveCurrentSpotBookmarkBtn").onclick = async () => {
+    const name = $("mSpotTitle").value.trim();
+    if (!name) return toast("먼저 장소명을 입력해 주세요.");
+    const lat = $("mSpotLat").value ? Number($("mSpotLat").value) : null;
+    const lng = $("mSpotLng").value ? Number($("mSpotLng").value) : null;
+    await addBookmarkItem({
+      id: uuid(),
+      name,
+      category: $("mSpotCategory").value,
+      address: $("mSpotAddress").value.trim(),
+      latitude: Number.isFinite(lat) ? lat : null,
+      longitude: Number.isFinite(lng) ? lng : null,
+      memo: $("mSpotMemo").value.trim(),
+      imageUrl: "",
+      googleMapsUrl: "",
+      createdAtMs: Date.now(),
+    });
+    toast(`'${name}' 북마크에 따로 저장되었습니다.`);
+  };
   $("phoneConnectBtn").onclick = openPhoneModal;
   $("settingsBtn").onclick = openSettingsModal;
   $("openSettingsFromNotice").onclick = openSettingsModal;
@@ -843,7 +1092,7 @@
       title,
       category: $("mSpotCategory").value,
       startTime: $("mSpotTime").value || "10:00",
-      durationMinutes: Math.max(10, Number($("mSpotDuration").value || 60)),
+      durationMinutes: existing?.durationMinutes || 60,
       address: $("mSpotAddress").value.trim(),
       latitude: Number.isFinite(lat) ? lat : null,
       longitude: Number.isFinite(lng) ? lng : null,
@@ -852,6 +1101,8 @@
       imageUrl: existing?.imageUrl || "",
       googleMapsUrl: existing?.googleMapsUrl || "",
       isCompleted: existing?.isCompleted || false,
+      nextTravelMode: existing?.nextTravelMode || "transit",
+      memoImages: [...editingSpotMemoImages],
     };
     trip.spots = existing
       ? trip.spots.map((s) => (s.id === spot.id ? spot : s))

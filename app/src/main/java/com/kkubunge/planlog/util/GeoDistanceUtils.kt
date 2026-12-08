@@ -32,16 +32,17 @@ object GeoDistanceUtils {
 
     fun estimateMoveText(meters: Int, travelMode: String): String {
         val distLabel = formatDistanceKorean(meters)
-        val minutes = when {
-            meters < 800 || travelMode == "walking" -> (meters / 65.0).roundToInt().coerceAtLeast(1)
-            travelMode == "driving" -> (meters / 550.0).roundToInt().coerceAtLeast(3)
+        val cleanMode = travelMode.takeIf { it in setOf("transit", "driving", "walking") } ?: "transit"
+        val minutes = when (cleanMode) {
+            "walking" -> (meters / 65.0).roundToInt().coerceAtLeast(1)
+            "driving" -> (meters / 550.0).roundToInt().coerceAtLeast(3)
             else -> (meters / 420.0).roundToInt().coerceAtLeast(4)
         }
-        val modeLabel = when {
-            meters < 800 || travelMode == "walking" -> "도보"
-            travelMode == "driving" -> "차량"
+        val modeLabel = when (cleanMode) {
+            "walking" -> "도보"
+            "driving" -> "차량"
             else -> "대중교통"
         }
-        return "$distLabel · $modeLabel 약 ${minutes}분"
+        return "$distLabel · $modeLabel 약 ${TripDateUtils.formatHoursMinutes(minutes)}"
     }
 }
