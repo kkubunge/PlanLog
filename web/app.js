@@ -2,6 +2,13 @@
   const STORAGE_KEY = "planlog_web_settings_v1";
   const CACHE_KEY = "planlog_web_trips_v1";
   const BOOKMARKS_CACHE_KEY = "planlog_web_bookmarks_v1";
+  const PANE_WIDTHS_KEY = "planlog_web_pane_widths_v1";
+  const DEFAULT_SIDEBAR_WIDTH = 280;
+  const DEFAULT_MAP_WIDTH = 380;
+  const MIN_SIDEBAR_WIDTH = 160;
+  const MIN_CENTER_WIDTH = 320;
+  const MIN_MAP_WIDTH = 220;
+  const RESIZER_SIZE = 6;
   const DEFAULT_REPO = "kkubunge/PlanLog-Data";
   const DEFAULT_BRANCH = "main";
   const WEB_BASE_URL = "https://kkubunge.github.io/PlanLog/";
@@ -1253,6 +1260,144 @@
     if ($("autoSyncCheckbox").checked) syncNow();
   });
 
+  // 패널 경계선 드래그 조절 및 크기 저장
+  let currentPaneWidths = loadPaneWidths();
+  let mapResizeRaf = 0;
+
+  function loadPaneWidths() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PANE_WIDTHS_KEY) || "{}");
+      const sidebar = Number(parsed?.sidebar);
+      const map = Number(parsed?.map);
+      return {
+        sidebar: Number.isFinite(sidebar) && sidebar >= MIN_SIDEBAR_WIDTH ? sidebar : DEFAULT_SIDEBAR_WIDTH,
+        map: Number.isFinite(map) && map >= MIN_MAP_WIDTH ? map : DEFAULT_MAP_WIDTH,
+      };
+    } catch (_) {
+      return { sidebar: DEFAULT_SIDEBAR_WIDTH, map: DEFAULT_MAP_WIDTH };
+    }
+  }
+
+  function savePaneWidths(sidebar, map) {
+    try {
+      localStorage.setItem(PANE_WIDTHS_KEY, JSON.stringify({
+        sidebar: Math.round(sidebar),
+        map: Math.round(map),
+      }));
+    } catch (_) {}
+  }
+
+  function scheduleMapInvalidate() {
+    if (mapResizeRaf) cancelAnimationFrame(mapResizeRaf);
+    mapResizeRaf = requestAnimationFrame(() => {
+      mapResizeRaf = 0;
+      if (mapInstance) mapInstance.invalidateSize({ animate: false });
+    });
+  }
+
+  function applyPaneWidths(sidebarW, mapW, persist = false) {
+    const workspace = $("workspace");
+    if (!workspace) return;
+    const totalW = workspace.clientWidth;
+    let clampedSidebar = Math.max(MIN_SIDEBAR_WIDTH, sidebarW);
+    let clampedMap = Math.max(MIN_MAP_WIDTH, mapW);
+
+    if (totalW > 0) {
+      if (window.innerWidth <= 1080) {
+        const maxSidebar = Math.max(MIN_SIDEBAR_WIDTH, totalW - 260 - RESIZER_SIZE);
+        clampedSidebar = Math.min(clampedSidebar, maxSidebar);
+      } else {
+        const maxSidebar = Math.max(
+          MIN_SIDEBAR_WIDTH,
+          totalW - MIN_CENTER_WIDTH - MIN_MAP_WIDTH - RESIZER_SIZE * 2
+        );
+        clampedSidebar = Math.min(clampedSidebar, maxSidebar);
+        const maxMap = Math.max(
+          MIN_MAP_WIDTH,
+          totalW - MIN_CENTER_WIDTH - clampedSidebar - RESIZER_SIZE * 2
+        );
+        clampedMap = Math.min(clampedMap, maxMap);
+      }
+    }
+
+    const finalSidebar = Math.round(clampedSidebar);
+    const finalMap = Math.round(clampedMap);
+    workspace.style.setProperty("--sidebar-width", `${finalSidebar}px`);
+    workspace.style.setProperty("--map-width", `${finalMap}px`);
+    currentPaneWidths = { sidebar: finalSidebar, map: finalMap };
+    if (persist) savePaneWidths(finalSidebar, finalMap);
+    scheduleMapInvalidate();
+  }
+
+  function bindResizer(handleEl, side) {
+    if (!handleEl) return;
+    handleEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      e.preventDefault();
+      const workspace = $("workspace");
+      const totalW = workspace ? workspace.clientWidth : 0;
+      const startX = e.clientX;
+      const startSidebar = currentPaneWidths.sidebar;
+      const startMap = currentPaneWidths.map;
+
+      handleEl.setPointerCapture?.(e.pointerId);
+      handleEl.classList.add("dragging");
+      document.body.classList.add("resizing-panes");
+
+      const onPointerMove = (ev) => {
+        const dx = ev.clientX - startX;
+        if (side === "left") {
+          let nextSidebar = startSidebar + dx;
+          if (totalW > 0 && window.innerWidth > 1080) {
+            const maxLeft = Math.max(
+              MIN_SIDEBAR_WIDTH,
+              totalW - MIN_CENTER_WIDTH - startMap - RESIZER_SIZE * 2
+            );
+            nextSidebar = Math.min(nextSidebar, maxLeft);
+          }
+          applyPaneWidths(nextSidebar, startMap, false);
+        } else {
+          applyPaneWidths(startSidebar, startMap - dx, false);
+        }
+      };
+
+      const onPointerUp = (ev) => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        handleEl.releasePointerCapture?.(ev.pointerId);
+        handleEl.classList.remove("dragging");
+        document.body.classList.remove("resizing-panes");
+        savePaneWidths(currentPaneWidths.sidebar, currentPaneWidths.map);
+        if (mapInstance) mapInstance.invalidateSize({ animate: false });
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    });
+
+    handleEl.addEventListener("dblclick", () => {
+      if (side === "left") {
+        applyPaneWidths(DEFAULT_SIDEBAR_WIDTH, currentPaneWidths.map, true);
+        toast("여행 목록 너비를 기본 크기로 되돌렸습니다.");
+      } else {
+        applyPaneWidths(currentPaneWidths.sidebar, DEFAULT_MAP_WIDTH, true);
+        toast("지도 너비를 기본 크기로 되돌렸습니다.");
+      }
+    });
+  }
+
+  function initPaneResizers() {
+    applyPaneWidths(currentPaneWidths.sidebar, currentPaneWidths.map, false);
+    bindResizer($("resizerLeft"), "left");
+    bindResizer($("resizerRight"), "right");
+    window.addEventListener("resize", () => {
+      applyPaneWidths(currentPaneWidths.sidebar, currentPaneWidths.map, false);
+    });
+  }
+
+  initPaneResizers();
   renderAll();
   syncNow();
 })();

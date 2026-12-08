@@ -34,7 +34,7 @@
     </header>
 
     <!-- 3단 메인 레이아웃 -->
-    <main class="workspace">
+    <main class="workspace" id="workspace">
       <!-- 좌측: 여행 목록 -->
       <aside class="sidebar no-print">
         <div class="sidebar-head">
@@ -47,6 +47,8 @@
         </div>
         <div id="tripList" class="trip-list"></div>
       </aside>
+
+      <div class="pane-resizer no-print" id="resizerLeft" role="separator" aria-orientation="vertical" aria-label="여행 목록 너비 조절" title="드래그하여 너비 조절 (더블클릭: 기본 크기)"></div>
 
       <!-- 중앙: 데일리 타임라인 / 경비·준비물 -->
       <section class="timeline-pane">
@@ -108,6 +110,8 @@
           </div>
         </div>
       </section>
+
+      <div class="pane-resizer no-print" id="resizerRight" role="separator" aria-orientation="vertical" aria-label="지도 영역 너비 조절" title="드래그하여 너비 조절 (더블클릭: 기본 크기)"></div>
 
       <!-- 우측: 인터랙티브 지도 -->
       <aside class="map-pane no-print">
