@@ -59,20 +59,52 @@ class PlaceSearchClient(private val appContext: Context) {
         searchAndroidGeocoder(clean)
     }
 
-    suspend fun reverseGeocode(latitude: Double, longitude: Double): String = withContext(Dispatchers.IO) {
-        val geocoderResult = runCatching {
-            @Suppress("DEPRECATION")
-            val list = Geocoder(appContext, Locale.KOREA).getFromLocation(latitude, longitude, 1)
-            val addr = list?.firstOrNull()
-            addr?.getAddressLine(0)?.takeIf { it.isNotBlank() }
-        }.getOrNull()
-        if (!geocoderResult.isNullOrBlank()) return@withContext geocoderResult
+    suspend fun reverseGeocode(latitude: Double, longitude: Double): String =
+        reverseGeocodePlace(latitude, longitude).second
 
-        runCatching {
+    /**
+     * 좌표로부터 실제 POI 장소명(있을 경우)과 전체 주소를 함께 조회한다.
+     * 번지수나 국가명 같은 무의미한 문자열은 장소명에서 제외한다.
+     */
+    suspend fun reverseGeocodePlace(latitude: Double, longitude: Double): Pair<String, String> = withContext(Dispatchers.IO) {
+        val geocoderAddr = runCatching {
+            @Suppress("DEPRECATION")
+            Geocoder(appContext, Locale.KOREA).getFromLocation(latitude, longitude, 1)?.firstOrNull()
+        }.getOrNull()
+        val geocoderLine = geocoderAddr?.getAddressLine(0)?.trim().orEmpty()
+        val reverseInfo = fetchNominatimReversePlace(latitude, longitude)
+
+        val resolvedAddress = geocoderLine.ifBlank { reverseInfo?.address.orEmpty() }
+        val geocoderFeature = geocoderAddr?.featureName?.trim()
+            ?.takeIf {
+                it != geocoderAddr.subThoroughfare &&
+                    it != geocoderAddr.postalCode &&
+                    !isMeaninglessPlaceName(it, resolvedAddress)
+            }.orEmpty()
+
+        val resolvedName = listOfNotNull(
+            reverseInfo?.name?.takeIf { !isMeaninglessPlaceName(it, resolvedAddress) },
+            geocoderFeature.takeIf { it.isNotBlank() },
+        ).firstOrNull().orEmpty()
+
+        resolvedName to resolvedAddress
+    }
+
+    private data class ReversePlaceInfo(
+        val name: String,
+        val address: String,
+        val category: SpotCategory? = null,
+    )
+
+    private fun fetchNominatimReversePlace(latitude: Double, longitude: Double): ReversePlaceInfo? {
+        return runCatching {
             val url = "https://nominatim.openstreetmap.org/reverse".toHttpUrl().newBuilder()
                 .addQueryParameter("format", "jsonv2")
                 .addQueryParameter("lat", latitude.toString())
                 .addQueryParameter("lon", longitude.toString())
+                .addQueryParameter("zoom", "18")
+                .addQueryParameter("addressdetails", "1")
+                .addQueryParameter("namedetails", "1")
                 .addQueryParameter("accept-language", "ko,en")
                 .build()
             val req = Request.Builder()
@@ -80,11 +112,42 @@ class PlaceSearchClient(private val appContext: Context) {
                 .header("User-Agent", "PlanLogAndroid/1.0 (https://github.com/kkubunge/PlanLog)")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use ""
+                if (!resp.isSuccessful) return@use null
                 val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                obj["display_name"]?.jsonPrimitive?.content.orEmpty()
+                val displayName = obj["display_name"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val namedetails = obj["namedetails"] as? JsonObject
+                val addressObj = obj["address"] as? JsonObject
+
+                val poiAddressKeys = listOf(
+                    "shop", "mall", "department_store", "tourism", "amenity",
+                    "leisure", "hotel", "attraction", "railway", "station",
+                    "aeroway", "building", "park",
+                )
+                val candidates = buildList {
+                    add(namedetails?.get("name:ko")?.jsonPrimitive?.content)
+                    add(obj["name"]?.jsonPrimitive?.content)
+                    add(namedetails?.get("name")?.jsonPrimitive?.content)
+                    add(namedetails?.get("name:en")?.jsonPrimitive?.content)
+                    poiAddressKeys.forEach { key ->
+                        add(addressObj?.get(key)?.jsonPrimitive?.content)
+                    }
+                }
+                val poiName = candidates
+                    .mapNotNull { it?.trim() }
+                    .firstOrNull { !isMeaninglessPlaceName(it, displayName) }
+                    .orEmpty()
+
+                val clazz = obj["class"]?.jsonPrimitive?.content.orEmpty().lowercase()
+                val type = obj["type"]?.jsonPrimitive?.content.orEmpty().lowercase()
+                val category = if (clazz.isBlank() && type.isBlank()) null else mapOsmCategory(clazz, type)
+
+                ReversePlaceInfo(
+                    name = poiName,
+                    address = displayName,
+                    category = category,
+                )
             }
-        }.getOrDefault("")
+        }.getOrNull()
     }
 
     private fun searchTourApi(keyword: String, rawApiKey: String): List<PlaceSearchResult> {
@@ -169,8 +232,9 @@ class PlaceSearchClient(private val appContext: Context) {
                 arr.mapNotNull { el ->
                     val obj = el as? JsonObject ?: return@mapNotNull null
                     val displayName = obj["display_name"]?.jsonPrimitive?.content?.trim().orEmpty()
-                    val name = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    val rawName = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty()
                         .ifBlank { displayName.substringBefore(",").trim() }
+                    val name = if (isMeaninglessPlaceName(rawName, displayName)) keyword else rawName
                     if (name.isBlank()) return@mapNotNull null
                     val lat = obj["lat"]?.jsonPrimitive?.content?.toDoubleOrNull()
                     val lng = obj["lon"]?.jsonPrimitive?.content?.toDoubleOrNull()
@@ -193,15 +257,35 @@ class PlaceSearchClient(private val appContext: Context) {
         return runCatching {
             @Suppress("DEPRECATION")
             val list = Geocoder(appContext, Locale.KOREA).getFromLocationName(keyword, 5).orEmpty()
-            list.mapNotNull { addr ->
+            list.take(5).mapIndexedNotNull { idx, addr ->
                 val line = addr.getAddressLine(0).orEmpty()
-                val title = addr.featureName?.takeIf { it.isNotBlank() && it != line } ?: keyword
+                val rawFeature = addr.featureName
+                val featureInvalid = rawFeature.isNullOrBlank() ||
+                    rawFeature == addr.subThoroughfare ||
+                    rawFeature == addr.postalCode ||
+                    isMeaninglessPlaceName(rawFeature, line)
+
+                // 번지수만 나온 경우 상위 결과는 역지오코딩으로 실제 POI 이름(예: 이온몰 후지노미야)을 보강
+                val reverseInfo = if (featureInvalid && idx < 2) {
+                    fetchNominatimReversePlace(addr.latitude, addr.longitude)
+                } else {
+                    null
+                }
+
+                val title = resolveGeocoderPlaceName(
+                    featureName = rawFeature,
+                    addressLine = line,
+                    keyword = keyword,
+                    reversePoiName = reverseInfo?.name,
+                    subThoroughfare = addr.subThoroughfare,
+                    postalCode = addr.postalCode,
+                )
                 PlaceSearchResult(
                     name = title,
-                    address = line,
+                    address = line.ifBlank { reverseInfo?.address.orEmpty() },
                     latitude = addr.latitude,
                     longitude = addr.longitude,
-                    category = SpotCategory.SIGHTSEEING,
+                    category = reverseInfo?.category ?: SpotCategory.SIGHTSEEING,
                     source = "기기검색",
                 )
             }
@@ -226,4 +310,51 @@ class PlaceSearchClient(private val appContext: Context) {
         clazz == "leisure" -> SpotCategory.ACTIVITY
         else -> SpotCategory.SIGHTSEEING
     }
+}
+
+private val MEANINGLESS_NUMERIC_REGEX = Regex("""^[\d\s\-~#.,/()]+$""")
+private val MEANINGLESS_POSTAL_REGEX = Regex("""^(?:〒|우)?\s*\d[\d\-]*[A-Za-z]?$""")
+private val MEANINGLESS_LOT_REGEX = Regex("""^\d+(?:-\d+)?\s*(?:번지|번길|호|층|동|가|丁目|番地|号)$""")
+private val MEANINGLESS_COUNTRY_SET = setOf(
+    "일본", "대한민국", "한국", "미국", "중국", "대만", "베트남", "태국",
+    "japan", "south korea", "korea", "united states", "usa",
+)
+
+/**
+ * 지오코더가 반환한 문자열이 번지수, 우편번호, 국가명 등 장소 이름으로 쓰기 부적합한 값인지 판별한다.
+ */
+internal fun isMeaninglessPlaceName(candidate: String?, addressLine: String = ""): Boolean {
+    val trimmed = candidate?.trim().orEmpty()
+    if (trimmed.isEmpty()) return true
+    if (addressLine.isNotBlank() && trimmed.equals(addressLine.trim(), ignoreCase = true)) return true
+    if (MEANINGLESS_NUMERIC_REGEX.matches(trimmed)) return true
+    if (MEANINGLESS_POSTAL_REGEX.matches(trimmed)) return true
+    if (MEANINGLESS_LOT_REGEX.matches(trimmed)) return true
+    if (trimmed.lowercase(Locale.ROOT) in MEANINGLESS_COUNTRY_SET) return true
+    return false
+}
+
+/**
+ * 기기 지오코더 결과에서 실제 POI 이름, 유효한 featureName, 사용자 검색어 순으로 최적의 장소 이름을 결정한다.
+ */
+internal fun resolveGeocoderPlaceName(
+    featureName: String?,
+    addressLine: String,
+    keyword: String,
+    reversePoiName: String? = null,
+    subThoroughfare: String? = null,
+    postalCode: String? = null,
+): String {
+    val poi = reversePoiName?.trim().orEmpty()
+    if (!isMeaninglessPlaceName(poi, addressLine)) return poi
+
+    val feature = featureName?.trim().orEmpty()
+    val matchesLotOrPostal = (!subThoroughfare.isNullOrBlank() && feature == subThoroughfare.trim()) ||
+        (!postalCode.isNullOrBlank() && feature == postalCode.trim())
+    if (!matchesLotOrPostal && !isMeaninglessPlaceName(feature, addressLine)) return feature
+
+    val cleanKeyword = keyword.trim()
+    if (cleanKeyword.isNotEmpty()) return cleanKeyword
+
+    return addressLine.substringBefore(",").trim().ifBlank { addressLine.trim() }
 }

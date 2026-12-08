@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -619,7 +620,7 @@ fun SpotEditorSheet(
                 longitude = picked.longitude
                 previewMapFocusKey++
                 if (picked.address.isNotBlank()) address = picked.address
-                if (picked.name.isNotBlank() && title.isBlank()) title = picked.name
+                if (picked.name.isNotBlank() && (title.isBlank() || picked.isFromSearch)) title = picked.name
                 if (picked.category != null) category = picked.category
                 if (picked.imageUrl.isNotBlank() && imageUrl.isBlank()) imageUrl = picked.imageUrl
                 showMapPicker = false
@@ -800,6 +801,7 @@ data class PickedMapLocation(
     val longitude: Double,
     val category: SpotCategory? = null,
     val imageUrl: String = "",
+    val isFromSearch: Boolean = false,
 )
 
 @Composable
@@ -823,6 +825,7 @@ fun MapLocationPickerDialog(
     var selectedAddress by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<SpotCategory?>(null) }
     var selectedImageUrl by remember { mutableStateOf("") }
+    var pickedFromSearch by remember { mutableStateOf(false) }
 
     fun runMapSearch() {
         val q = searchQuery.trim()
@@ -839,6 +842,7 @@ fun MapLocationPickerDialog(
                 selectedAddress = firstWithCoord.address
                 selectedCategory = firstWithCoord.category
                 selectedImageUrl = firstWithCoord.imageUrl
+                pickedFromSearch = true
             }
         }
     }
@@ -878,6 +882,7 @@ fun MapLocationPickerDialog(
                                     longitude = pickedPin.second,
                                     category = selectedCategory,
                                     imageUrl = selectedImageUrl,
+                                    isFromSearch = pickedFromSearch,
                                 ),
                             )
                         },
@@ -917,7 +922,7 @@ fun MapLocationPickerDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(145.dp)
+                            .heightIn(max = 150.dp)
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                     ) {
                         items(searchResults.take(6)) { item ->
@@ -935,6 +940,7 @@ fun MapLocationPickerDialog(
                                         selectedAddress = item.address
                                         selectedCategory = item.category
                                         selectedImageUrl = item.imageUrl
+                                        pickedFromSearch = true
                                         searchResults = emptyList()
                                     },
                             ) {
@@ -970,12 +976,13 @@ fun MapLocationPickerDialog(
                         onMapTap = { lat, lng ->
                             pickedPin = lat to lng
                             scope.launch {
-                                val resolved = placeSearchClient.reverseGeocode(lat, lng)
-                                if (resolved.isNotBlank()) {
-                                    selectedAddress = resolved
-                                    if (selectedName.isBlank()) {
-                                        selectedName = resolved.substringAfterLast(" ")
-                                    }
+                                val (resolvedName, resolvedAddr) = placeSearchClient.reverseGeocodePlace(lat, lng)
+                                if (resolvedAddr.isNotBlank()) {
+                                    selectedAddress = resolvedAddr
+                                }
+                                if (resolvedName.isNotBlank()) {
+                                    selectedName = resolvedName
+                                    pickedFromSearch = false
                                 }
                             }
                         },
