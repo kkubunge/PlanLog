@@ -134,4 +134,36 @@ class PlanLogEnhancementsTest {
         )
         assertEquals("성산일출봉", result)
     }
+
+    @Test
+    fun bookmarkConvertsToTravelSpotCleanly() {
+        val bm = SavedPlaceBookmark(
+            name = "이온몰 후지노미야",
+            category = SpotCategory.SHOPPING,
+            address = "1-8 Asamacho, Fujinomiya",
+            latitude = 35.221,
+            longitude = 138.615,
+            memo = "캠핑 장보기",
+            googleMapsUrl = "https://maps.google.com/?q=35.221,138.615",
+        )
+        val spot = TravelSpot(
+            dayNumber = 2,
+            title = bm.name,
+            category = bm.category,
+            address = bm.address,
+            latitude = bm.latitude,
+            longitude = bm.longitude,
+            memo = bm.memo,
+            imageUrl = bm.imageUrl,
+            googleMapsUrl = bm.googleMapsUrl,
+        )
+        assertEquals(2, spot.dayNumber)
+        assertEquals("이온몰 후지노미야", spot.title)
+        assertEquals(SpotCategory.SHOPPING, spot.category)
+        assertEquals("1-8 Asamacho, Fujinomiya", spot.address)
+        assertEquals(35.221, spot.latitude ?: 0.0, 0.0001)
+        assertEquals(138.615, spot.longitude ?: 0.0, 0.0001)
+        assertEquals("캠핑 장보기", spot.memo)
+        assertEquals("https://maps.google.com/?q=35.221,138.615", spot.googleMapsUrl)
+    }
 }

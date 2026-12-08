@@ -39,12 +39,14 @@ import com.kkubunge.planlog.export.PdfExportResult
 import com.kkubunge.planlog.export.TripPdfExporter
 import com.kkubunge.planlog.maps.GoogleMapsLinkParser
 import com.kkubunge.planlog.maps.ParsedGoogleMapsPlace
+import com.kkubunge.planlog.model.SavedPlaceBookmark
 import com.kkubunge.planlog.model.SpotCategory
 import com.kkubunge.planlog.model.TravelSpot
 import com.kkubunge.planlog.model.TripPlan
 import com.kkubunge.planlog.network.AiChatTurn
 import com.kkubunge.planlog.network.AiTripPlannerClient
 import com.kkubunge.planlog.network.PlaceSearchClient
+import com.kkubunge.planlog.ui.bookmarks.BookmarksScreen
 import com.kkubunge.planlog.ui.detail.TripDetailScreen
 import com.kkubunge.planlog.ui.settings.SettingsScreen
 import com.kkubunge.planlog.ui.theme.PlanLogTheme
@@ -56,6 +58,7 @@ import kotlinx.coroutines.launch
 
 private sealed interface AppScreen {
     data object Trips : AppScreen
+    data object Bookmarks : AppScreen
     data class TripDetail(val tripId: String) : AppScreen
     data object Settings : AppScreen
 }
@@ -141,9 +144,7 @@ fun PlanLogApp(
             is AppScreen.Trips -> {
                 TripsScreen(
                     trips = trips,
-                    bookmarks = bookmarks,
-                    customTourApiKey = settings.customTourApiKey,
-                    placeSearchClient = placeSearchClient,
+                    bookmarkCount = bookmarks.size,
                     syncStatus = syncStatus,
                     lastSyncedAt = lastSyncedAt,
                     updateState = updateState,
@@ -151,11 +152,10 @@ fun PlanLogApp(
                     isGeneratingAi = isGeneratingAi,
                     aiErrorMessage = aiErrorMessage,
                     onOpenTrip = { tripId -> currentScreen = AppScreen.TripDetail(tripId) },
+                    onOpenBookmarks = { currentScreen = AppScreen.Bookmarks },
                     onSyncNow = {
                         scope.launch { repository.syncNow() }
                     },
-                    onSaveBookmark = { repository.addBookmark(it) },
-                    onDeleteBookmark = { repository.deleteBookmark(it) },
                     onCreateTrip = { title, dest, date, days, travelers, budget, colorIdx, notes ->
                         val created = repository.createTrip(
                             title = title,
@@ -218,6 +218,39 @@ fun PlanLogApp(
                     onOpenPermissionSettings = { updater.openUnknownSourcesSettings(context) },
                     onSkipUpdateVersion = { code ->
                         repository.updateSettings { it.copy(skippedUpdateVersionCode = code) }
+                    },
+                )
+            }
+
+            is AppScreen.Bookmarks -> {
+                BackHandler { currentScreen = AppScreen.Trips }
+                BookmarksScreen(
+                    bookmarks = bookmarks,
+                    trips = trips,
+                    customTourApiKey = settings.customTourApiKey,
+                    placeSearchClient = placeSearchClient,
+                    onBack = { currentScreen = AppScreen.Trips },
+                    onSaveBookmark = { bm ->
+                        repository.addBookmark(bm)
+                        Toast.makeText(context, "'${bm.name}' 북마크에 저장되었습니다.", Toast.LENGTH_SHORT).show()
+                    },
+                    onDeleteBookmark = { id -> repository.deleteBookmark(id) },
+                    onAddBookmarkToTrip = { tripId, dayNumber, bm ->
+                        repository.upsertSpot(
+                            tripId,
+                            TravelSpot(
+                                dayNumber = dayNumber,
+                                title = bm.name,
+                                category = bm.category,
+                                address = bm.address,
+                                latitude = bm.latitude,
+                                longitude = bm.longitude,
+                                memo = bm.memo,
+                                imageUrl = bm.imageUrl,
+                                googleMapsUrl = bm.googleMapsUrl,
+                            ),
+                        )
+                        Toast.makeText(context, "'${bm.name}'을(를) Day $dayNumber 일정에 추가했습니다.", Toast.LENGTH_SHORT).show()
                     },
                 )
             }
@@ -348,6 +381,20 @@ fun PlanLogApp(
                     parsedSharedPlace = null
                     currentScreen = AppScreen.TripDetail(targetTripId)
                 },
+                onSaveToBookmark = { customTitle ->
+                    val bm = SavedPlaceBookmark(
+                        name = customTitle.ifBlank { shared.title },
+                        category = SpotCategory.SIGHTSEEING,
+                        latitude = shared.latitude,
+                        longitude = shared.longitude,
+                        googleMapsUrl = shared.sourceUrl,
+                        memo = "Google Maps에서 공유됨",
+                    )
+                    repository.addBookmark(bm)
+                    parsedSharedPlace = null
+                    Toast.makeText(context, "'${bm.name}' 북마크에 저장되었습니다.", Toast.LENGTH_SHORT).show()
+                    currentScreen = AppScreen.Bookmarks
+                },
             )
         }
 
@@ -434,6 +481,7 @@ private fun SharedPlaceImportDialog(
     trips: List<com.kkubunge.planlog.model.TripPlan>,
     onDismiss: () -> Unit,
     onImport: (tripId: String, dayNumber: Int, title: String) -> Unit,
+    onSaveToBookmark: (title: String) -> Unit,
 ) {
     var title by remember(shared) { mutableStateOf(shared.title) }
     var selectedTripId by remember(trips) { mutableStateOf(trips.firstOrNull()?.id.orEmpty()) }
@@ -491,11 +539,19 @@ private fun SharedPlaceImportDialog(
             }
         },
         confirmButton = {
-            Button(
-                enabled = selectedTrip != null && title.trim().isNotEmpty(),
-                onClick = { onImport(selectedTripId, selectedDay, title.trim()) },
-            ) {
-                Text("일정에 추가")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    enabled = title.trim().isNotEmpty(),
+                    onClick = { onSaveToBookmark(title.trim()) },
+                ) {
+                    Text("북마크 저장")
+                }
+                Button(
+                    enabled = selectedTrip != null && title.trim().isNotEmpty(),
+                    onClick = { onImport(selectedTripId, selectedDay, title.trim()) },
+                ) {
+                    Text("일정에 추가")
+                }
             }
         },
         dismissButton = {

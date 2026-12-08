@@ -284,6 +284,30 @@
         <button class="btn btn-icon" data-close="bookmarkModal">✕</button>
       </div>
       <div class="modal-body">
+        <div id="bmAddSection" style="display:flex;flex-direction:column;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--border);">
+          <div class="search-row">
+            <input id="bmPlaceSearchInput" class="input" placeholder="장소 검색해서 바로 북마크 저장 (예: 시즈오카 이온몰)" />
+            <button class="btn" id="bmPlaceSearchBtn">검색</button>
+          </div>
+          <div id="bmPlaceSearchResults" class="search-results hidden" style="max-height:140px;"></div>
+          <div class="search-row">
+            <input id="bmDirectName" class="input" placeholder="직접 입력: 장소명 *" />
+            <select id="bmDirectCategory" class="input" style="max-width:120px;">
+              <option value="SIGHTSEEING">관광지</option>
+              <option value="FOOD">맛집</option>
+              <option value="CAFE">카페</option>
+              <option value="HOTEL">숙소</option>
+              <option value="SHOPPING">쇼핑</option>
+              <option value="TRANSPORT">교통/이동</option>
+              <option value="ACTIVITY">액티비티</option>
+              <option value="ETC">기타</option>
+            </select>
+          </div>
+          <div class="search-row">
+            <input id="bmDirectAddress" class="input" placeholder="주소 (선택)" />
+            <button class="btn btn-primary" id="bmDirectAddBtn">북마크 저장</button>
+          </div>
+        </div>
         <input id="bmSearchInput" class="input" placeholder="저장된 북마크 검색..." />
         <div id="bmListContainer" class="search-results" style="max-height:300px;"></div>
       </div>

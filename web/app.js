@@ -898,6 +898,9 @@
     bookmarkPickMode = pickMode;
     $("bookmarkModalTitle").textContent = pickMode ? "북마크에서 장소 불러오기" : `저장된 장소 북마크 (${bookmarks.length})`;
     $("bmSearchInput").value = "";
+    const addSec = $("bmAddSection");
+    if (addSec) addSec.classList.toggle("hidden", pickMode);
+    if ($("bmPlaceSearchResults")) $("bmPlaceSearchResults").classList.add("hidden");
     renderBookmarkList();
     $("bookmarkModal").classList.remove("hidden");
   }
@@ -995,6 +998,71 @@
   $("bookmarksBtn").onclick = () => openBookmarkModal(false);
   $("loadBookmarkToSpotBtn").onclick = () => openBookmarkModal(true);
   $("bmSearchInput").oninput = renderBookmarkList;
+  $("bmPlaceSearchBtn").onclick = async () => {
+    const q = $("bmPlaceSearchInput").value.trim();
+    if (q.length < 2) return toast("검색어를 2글자 이상 입력해 주세요.");
+    const resEl = $("bmPlaceSearchResults");
+    resEl.innerHTML = `<div class="search-result-item">검색 중...</div>`;
+    resEl.classList.remove("hidden");
+    try {
+      const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&limit=5&accept-language=ko,en`);
+      const items = await resp.json();
+      resEl.innerHTML = "";
+      if (!items.length) {
+        resEl.innerHTML = `<div class="search-result-item muted">검색 결과가 없습니다.</div>`;
+        return;
+      }
+      for (const item of items) {
+        const div = document.createElement("div");
+        div.className = "search-result-item";
+        const name = item.name || item.display_name.split(",")[0];
+        div.innerHTML = `<strong>+ ${escapeHtml(name)}</strong><div class="small muted">${escapeHtml(item.display_name)}</div>`;
+        div.onclick = async () => {
+          await addBookmarkItem({
+            id: uuid(),
+            name,
+            category: "SIGHTSEEING",
+            address: item.display_name || "",
+            latitude: Number.isFinite(Number(item.lat)) ? Number(item.lat) : null,
+            longitude: Number.isFinite(Number(item.lon)) ? Number(item.lon) : null,
+            memo: "",
+            imageUrl: "",
+            googleMapsUrl: "",
+            createdAtMs: Date.now(),
+          });
+          $("bmPlaceSearchInput").value = "";
+          resEl.classList.add("hidden");
+          $("bookmarkModalTitle").textContent = `저장된 장소 북마크 (${bookmarks.length})`;
+          renderBookmarkList();
+          toast(`'${name}' 북마크에 저장되었습니다.`);
+        };
+        resEl.appendChild(div);
+      }
+    } catch (_) {
+      resEl.innerHTML = `<div class="search-result-item muted">검색 실패</div>`;
+    }
+  };
+  $("bmDirectAddBtn").onclick = async () => {
+    const name = $("bmDirectName").value.trim();
+    if (!name) return toast("장소명을 입력해 주세요.");
+    await addBookmarkItem({
+      id: uuid(),
+      name,
+      category: $("bmDirectCategory").value || "SIGHTSEEING",
+      address: $("bmDirectAddress").value.trim(),
+      latitude: null,
+      longitude: null,
+      memo: "",
+      imageUrl: "",
+      googleMapsUrl: "",
+      createdAtMs: Date.now(),
+    });
+    $("bmDirectName").value = "";
+    $("bmDirectAddress").value = "";
+    $("bookmarkModalTitle").textContent = `저장된 장소 북마크 (${bookmarks.length})`;
+    renderBookmarkList();
+    toast(`'${name}' 북마크에 저장되었습니다.`);
+  };
   $("mSpotMemoImgInput").onchange = async (e) => {
     const files = Array.from(e.target.files || []);
     const remain = Math.max(0, 6 - editingSpotMemoImages.length);

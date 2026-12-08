@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,8 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -36,11 +35,9 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -49,7 +46,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,33 +74,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kkubunge.planlog.maps.GoogleMapsHelper
-import com.kkubunge.planlog.model.PlaceSearchResult
-import com.kkubunge.planlog.model.SavedPlaceBookmark
-import com.kkubunge.planlog.model.SpotCategory
 import com.kkubunge.planlog.model.SyncStatus
-import com.kkubunge.planlog.model.TravelSpot
 import com.kkubunge.planlog.model.TripPlan
-import com.kkubunge.planlog.network.PlaceSearchClient
 import com.kkubunge.planlog.ui.components.UpdateBannerCard
 import com.kkubunge.planlog.ui.theme.TripCoverColors
 import com.kkubunge.planlog.update.RemoteVersionInfo
 import com.kkubunge.planlog.update.UpdateUiState
 import com.kkubunge.planlog.util.TripDateUtils
-import kotlinx.coroutines.launch
 import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripsScreen(
     trips: List<TripPlan>,
-    bookmarks: List<SavedPlaceBookmark>,
-    customTourApiKey: String,
-    placeSearchClient: PlaceSearchClient,
+    bookmarkCount: Int,
     syncStatus: SyncStatus,
     lastSyncedAt: Long,
     updateState: UpdateUiState,
@@ -111,9 +97,8 @@ fun TripsScreen(
     isGeneratingAi: Boolean,
     aiErrorMessage: String?,
     onOpenTrip: (String) -> Unit,
+    onOpenBookmarks: () -> Unit,
     onSyncNow: () -> Unit,
-    onSaveBookmark: (SavedPlaceBookmark) -> Unit,
-    onDeleteBookmark: (String) -> Unit,
     onCreateTrip: (
         title: String,
         destination: String,
@@ -156,7 +141,6 @@ fun TripsScreen(
     var editingTrip by remember { mutableStateOf<TripPlan?>(null) }
     var deletingTrip by remember { mutableStateOf<TripPlan?>(null) }
     var showAiDialog by remember { mutableStateOf(false) }
-    var showBookmarkManager by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -195,9 +179,6 @@ fun TripsScreen(
                             Icon(Icons.Default.Sync, contentDescription = "PC 동기화")
                         }
                     }
-                    IconButton(onClick = { showBookmarkManager = true }) {
-                        Icon(Icons.Default.Bookmarks, contentDescription = "장소 북마크")
-                    }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "설정")
                     }
@@ -207,21 +188,56 @@ fun TripsScreen(
                 ),
             )
         },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showCreateDialog = true },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("새 여행 만들기") },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            )
+        bottomBar = {
+            Surface(
+                tonalElevation = 3.dp,
+                shadowElevation = 8.dp,
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Button(
+                        onClick = { showCreateDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("새 여행 만들기", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenBookmarks,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                    ) {
+                        Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (bookmarkCount > 0) "북마크 ($bookmarkCount)" else "북마크",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -359,198 +375,6 @@ fun TripsScreen(
             },
         )
     }
-
-    if (showBookmarkManager) {
-        BookmarkManagerDialog(
-            bookmarks = bookmarks,
-            customTourApiKey = customTourApiKey,
-            placeSearchClient = placeSearchClient,
-            onSaveBookmark = onSaveBookmark,
-            onDeleteBookmark = onDeleteBookmark,
-            onDismiss = { showBookmarkManager = false },
-        )
-    }
-}
-
-@Composable
-private fun BookmarkManagerDialog(
-    bookmarks: List<SavedPlaceBookmark>,
-    customTourApiKey: String,
-    placeSearchClient: PlaceSearchClient,
-    onSaveBookmark: (SavedPlaceBookmark) -> Unit,
-    onDeleteBookmark: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var searchQuery by remember { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<PlaceSearchResult>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
-    var manualName by remember { mutableStateOf("") }
-    var manualAddress by remember { mutableStateOf("") }
-
-    fun runPlaceSearch() {
-        val q = searchQuery.trim()
-        if (q.length < 2) return
-        scope.launch {
-            isSearching = true
-            searchResults = placeSearchClient.searchPlaces(q, customTourApiKey)
-            isSearching = false
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("저장된 장소 북마크 (${bookmarks.size})", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = { Text("장소 검색해서 북마크 추가") },
-                    singleLine = true,
-                    trailingIcon = {
-                        if (isSearching) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            IconButton(onClick = { runPlaceSearch() }) {
-                                Icon(Icons.Default.Search, contentDescription = "검색")
-                            }
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { runPlaceSearch() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (searchResults.isNotEmpty()) {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp),
-                    ) {
-                        items(searchResults.take(5)) { item ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onSaveBookmark(
-                                            SavedPlaceBookmark(
-                                                name = item.name,
-                                                category = item.category,
-                                                address = item.address,
-                                                latitude = item.latitude,
-                                                longitude = item.longitude,
-                                                imageUrl = item.imageUrl,
-                                            ),
-                                        )
-                                        searchResults = emptyList()
-                                        searchQuery = ""
-                                    },
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    Text("+ ${item.name} (${item.source})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    if (item.address.isNotBlank()) {
-                                        Text(item.address, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = manualName,
-                        onValueChange = { manualName = it },
-                        label = { Text("직접 이름") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        enabled = manualName.trim().isNotEmpty(),
-                        onClick = {
-                            onSaveBookmark(
-                                SavedPlaceBookmark(
-                                    name = manualName.trim(),
-                                    category = SpotCategory.SIGHTSEEING,
-                                    address = manualAddress.trim(),
-                                ),
-                            )
-                            manualName = ""
-                            manualAddress = ""
-                        },
-                    ) { Text("저장") }
-                }
-
-                if (bookmarks.isEmpty()) {
-                    Text("아직 저장된 장소 북마크가 없습니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp),
-                    ) {
-                        items(bookmarks, key = { it.id }) { bm ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.padding(10.dp),
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(bm.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                                        if (bm.address.isNotBlank()) {
-                                            Text(
-                                                bm.address,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    Row {
-                                        IconButton(
-                                            onClick = {
-                                                GoogleMapsHelper.openSpot(
-                                                    context,
-                                                    TravelSpot(
-                                                        title = bm.name,
-                                                        address = bm.address,
-                                                        latitude = bm.latitude,
-                                                        longitude = bm.longitude,
-                                                        googleMapsUrl = bm.googleMapsUrl,
-                                                    ),
-                                                )
-                                            },
-                                            modifier = Modifier.size(30.dp),
-                                        ) {
-                                            Icon(Icons.Default.OpenInNew, contentDescription = "구글맵", modifier = Modifier.size(16.dp))
-                                        }
-                                        IconButton(onClick = { onDeleteBookmark(bm.id) }, modifier = Modifier.size(30.dp)) {
-                                            Icon(Icons.Default.DeleteOutline, contentDescription = "삭제", modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("닫기") }
-        },
-    )
 }
 
 @Composable
