@@ -577,10 +577,34 @@
   function ensureMap() {
     if (mapInstance || typeof L === "undefined") return;
     mapInstance = L.map("mapContainer").setView([37.5665, 126.9780], 12);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
+
+    const googleRoad = L.tileLayer("https://mt{s}.google.com/vt/lyrs=m&hl=ko&scale=2&x={x}&y={y}&z={z}", {
+      subdomains: ["0", "1", "2", "3"],
+      attribution: "&copy; Google Maps",
+      maxZoom: 20,
+    });
+    const googleHybrid = L.tileLayer("https://mt{s}.google.com/vt/lyrs=y&hl=ko&scale=2&x={x}&y={y}&z={z}", {
+      subdomains: ["0", "1", "2", "3"],
+      attribution: "&copy; Google Maps",
+      maxZoom: 20,
+    });
+    const osmStandard = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap",
       maxZoom: 19,
+    });
+    const esriStreet = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+      attribution: "&copy; Esri",
+      maxZoom: 19,
+    });
+
+    googleRoad.addTo(mapInstance);
+    L.control.layers({
+      "구글 지도 (한글)": googleRoad,
+      "구글 위성": googleHybrid,
+      "OpenStreetMap": osmStandard,
+      "Esri 도로지도": esriStreet,
     }).addTo(mapInstance);
+
     mapLayerGroup = L.layerGroup().addTo(mapInstance);
 
     mapInstance.on("click", (e) => {

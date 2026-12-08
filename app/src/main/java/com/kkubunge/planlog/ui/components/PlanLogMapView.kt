@@ -105,14 +105,15 @@ private object MapTileLoader {
         semaphore.withPermit {
             cache.get(key)?.let { return@withPermit it }
             val urls = listOf(
-                "https://a.basemaps.cartocdn.com/rastertiles/voyager/$z/$wrappedX/$y@2x.png",
+                "https://mt1.google.com/vt/lyrs=m&hl=ko&scale=2&x=$wrappedX&y=$y&z=$z",
                 "https://tile.openstreetmap.org/$z/$wrappedX/$y.png",
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$wrappedX",
             )
             for (url in urls) {
                 val bmp = runCatching {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "PlanLogAndroid/1.0 (https://github.com/kkubunge/PlanLog)")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) PlanLog/1.0")
                         .build()
                     httpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null
