@@ -248,11 +248,17 @@ class PlanLogRepository(
         }
     }
 
-    fun upsertSpot(tripId: String, spot: TravelSpot) {
+    fun upsertSpot(tripId: String, spot: TravelSpot, insertAtIndex: Int? = null) {
         updateTrip(tripId) { trip ->
             val exists = trip.spots.any { it.id == spot.id }
             val updatedSpots = if (exists) {
                 trip.spots.map { if (it.id == spot.id) spot else it }
+            } else if (insertAtIndex != null) {
+                val dayList = trip.spotsForDay(spot.dayNumber).toMutableList()
+                val safeIndex = insertAtIndex.coerceIn(0, dayList.size)
+                dayList.add(safeIndex, spot)
+                val reindexedDay = dayList.mapIndexed { idx, s -> s.copy(orderIndex = idx) }
+                trip.spots.filter { it.dayNumber != spot.dayNumber } + reindexedDay
             } else {
                 val nextOrder = (trip.spots.filter { it.dayNumber == spot.dayNumber }.maxOfOrNull { it.orderIndex } ?: -1) + 1
                 trip.spots + spot.copy(orderIndex = nextOrder)

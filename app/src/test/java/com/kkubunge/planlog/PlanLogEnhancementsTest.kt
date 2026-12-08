@@ -73,4 +73,17 @@ class PlanLogEnhancementsTest {
         assertEquals(2, seqMap["b"])
         assertEquals(1, seqMap["c"])
     }
+
+    @Test
+    fun insertSpotBetweenReindexesOrder() {
+        val dayList = mutableListOf(
+            TravelSpot(id = "1", dayNumber = 1, orderIndex = 0, title = "첫째"),
+            TravelSpot(id = "2", dayNumber = 1, orderIndex = 1, title = "둘째"),
+        )
+        val inserted = TravelSpot(id = "mid", dayNumber = 1, title = "사이")
+        dayList.add(1.coerceIn(0, dayList.size), inserted)
+        val reindexed = dayList.mapIndexed { idx, s -> s.copy(orderIndex = idx) }
+        assertEquals(listOf("1", "mid", "2"), reindexed.map { it.id })
+        assertEquals(listOf(0, 1, 2), reindexed.map { it.orderIndex })
+    }
 }

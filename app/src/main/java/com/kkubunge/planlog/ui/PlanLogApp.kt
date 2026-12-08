@@ -235,7 +235,7 @@ fun PlanLogApp(
                             repository.updateTripMeta(trip.id, title, dest, date, days, travelers, budget, colorIdx, notes)
                         },
                         onAddDay = { repository.addDayToTrip(trip.id) },
-                        onUpsertSpot = { spot -> repository.upsertSpot(trip.id, spot) },
+                        onUpsertSpot = { spot, insertAt -> repository.upsertSpot(trip.id, spot, insertAt) },
                         onDeleteSpot = { spotId -> repository.deleteSpot(trip.id, spotId) },
                         onToggleSpotCompleted = { spotId -> repository.toggleSpotCompleted(trip.id, spotId) },
                         onChangeSpotTravelMode = { spotId, mode -> repository.updateSpotTravelMode(trip.id, spotId, mode) },

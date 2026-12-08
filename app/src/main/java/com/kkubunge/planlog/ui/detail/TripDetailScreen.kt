@@ -49,7 +49,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -127,7 +126,7 @@ fun TripDetailScreen(
         notes: String,
     ) -> Unit,
     onAddDay: () -> Unit,
-    onUpsertSpot: (TravelSpot) -> Unit,
+    onUpsertSpot: (TravelSpot, Int?) -> Unit,
     onDeleteSpot: (String) -> Unit,
     onToggleSpotCompleted: (String) -> Unit,
     onChangeSpotTravelMode: (String, String) -> Unit,
@@ -147,6 +146,7 @@ fun TripDetailScreen(
     var showEditTripDialog by remember { mutableStateOf(false) }
     var editingSpot by remember { mutableStateOf<TravelSpot?>(null) }
     var showAddSpotSheet by remember { mutableStateOf(false) }
+    var insertAtOrderIndex by remember { mutableStateOf<Int?>(null) }
     var previewPhotoDataUrl by remember { mutableStateOf<String?>(null) }
 
     val pageCount = trip.dayCount.coerceAtLeast(1) + 1
@@ -203,6 +203,19 @@ fun TripDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            insertAtOrderIndex = null
+                            editingSpot = null
+                            showAddSpotSheet = true
+                        },
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "장소 추가",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     IconButton(onClick = onExportPdf) {
                         Icon(
                             Icons.Default.PictureAsPdf,
@@ -247,19 +260,6 @@ fun TripDetailScreen(
                     onClick = { currentTab = DetailSubTab.BUDGET_CHECKLIST },
                     icon = { Icon(Icons.Default.Checklist, contentDescription = null) },
                     label = { Text(DetailSubTab.BUDGET_CHECKLIST.label) },
-                )
-            }
-        },
-        floatingActionButton = {
-            if (currentTab != DetailSubTab.BUDGET_CHECKLIST) {
-                ExtendedFloatingActionButton(
-                    onClick = { showAddSpotSheet = true },
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = {
-                        Text(if (selectedDay == 0) "장소 추가" else "Day $selectedDay 추가")
-                    },
-                    containerColor = if (selectedDay > 0) TripDateUtils.dayColor(selectedDay) else MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
                 )
             }
         },
@@ -319,6 +319,17 @@ fun TripDetailScreen(
                                 trip = trip,
                                 selectedDay = pageDay,
                                 displayedSpots = pageSpots,
+                                onAddSpotAtEnd = {
+                                    insertAtOrderIndex = null
+                                    editingSpot = null
+                                    showAddSpotSheet = true
+                                },
+                                onInsertSpotBetween = { targetDay, insertIdx ->
+                                    selectedDay = targetDay
+                                    insertAtOrderIndex = insertIdx
+                                    editingSpot = null
+                                    showAddSpotSheet = true
+                                },
                                 onEditSpot = { editingSpot = it },
                                 onDeleteSpot = onDeleteSpot,
                                 onToggleCompleted = onToggleSpotCompleted,
@@ -400,12 +411,15 @@ fun TripDetailScreen(
             onDismiss = {
                 showAddSpotSheet = false
                 editingSpot = null
+                insertAtOrderIndex = null
             },
             onSave = { spot ->
-                onUpsertSpot(spot)
+                val targetIdx = if (editingSpot == null) insertAtOrderIndex else null
+                onUpsertSpot(spot, targetIdx)
                 selectedDay = spot.dayNumber
                 showAddSpotSheet = false
                 editingSpot = null
+                insertAtOrderIndex = null
             },
         )
     }
@@ -622,6 +636,8 @@ private fun TimelinePageContent(
     trip: TripPlan,
     selectedDay: Int,
     displayedSpots: List<TravelSpot>,
+    onAddSpotAtEnd: () -> Unit,
+    onInsertSpotBetween: (Int, Int) -> Unit,
     onEditSpot: (TravelSpot) -> Unit,
     onDeleteSpot: (String) -> Unit,
     onToggleCompleted: (String) -> Unit,
@@ -643,7 +659,7 @@ private fun TimelinePageContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 92.dp),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (trip.notes.isNotBlank() && selectedDay <= 1) {
@@ -682,10 +698,16 @@ private fun TimelinePageContent(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "좌우로 스와이프해 다른 일차를 보거나 [+ 추가] 버튼으로 장소를 등록해 보세요.",
+                            text = "좌우로 스와이프해 다른 일차를 보거나 아래 버튼으로 장소를 등록해 보세요.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = onAddSpotAtEnd) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (selectedDay == 0) "장소 추가" else "Day $selectedDay 장소 추가")
+                        }
                     }
                 }
             }
@@ -725,9 +747,22 @@ private fun TimelinePageContent(
                     BetweenSpotsConnector(
                         from = spot,
                         to = nextSpot,
+                        onInsertBetween = { onInsertSpotBetween(spot.dayNumber, dayIdx + 1) },
                         onChangeTravelMode = { newMode -> onChangeTravelMode(spot.id, newMode) },
                         onOpenDirections = { onOpenDirections(spot, nextSpot) },
                     )
+                }
+            }
+            item {
+                OutlinedButton(
+                    onClick = onAddSpotAtEnd,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (selectedDay == 0) "장소 추가" else "Day $selectedDay 장소 추가")
                 }
             }
         }
@@ -984,6 +1019,7 @@ private fun SpotTimelineCard(
 private fun BetweenSpotsConnector(
     from: TravelSpot,
     to: TravelSpot,
+    onInsertBetween: () -> Unit,
     onChangeTravelMode: (String) -> Unit,
     onOpenDirections: () -> Unit,
 ) {
@@ -1029,28 +1065,54 @@ private fun BetweenSpotsConnector(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.clickable(onClick = onOpenDirections),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.clickable(onClick = onInsertBetween),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Directions,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "구글맵 길찾기",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "사이에 장소 추가",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = "추가",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.clickable(onClick = onOpenDirections),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Directions,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "구글맵 길찾기",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
