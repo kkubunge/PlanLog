@@ -1,5 +1,6 @@
 package com.kkubunge.planlog.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import com.kkubunge.planlog.ui.settings.SettingsScreen
 import com.kkubunge.planlog.ui.theme.PlanLogTheme
 import com.kkubunge.planlog.ui.trips.TripsScreen
 import com.kkubunge.planlog.update.AppUpdater
+import com.kkubunge.planlog.util.SetupCodeCodec
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -64,14 +66,19 @@ fun PlanLogApp(
     aiTripPlannerClient: AiTripPlannerClient,
     sharedTextFlow: StateFlow<SharedMapTextPayload?>,
     onConsumeSharedText: () -> Unit,
+    setupDeepLinkFlow: StateFlow<String?>,
+    onConsumeSetupDeepLink: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val trips by repository.trips.collectAsStateWithLifecycle()
     val settings by repository.settings.collectAsStateWithLifecycle()
+    val syncStatus by repository.syncStatus.collectAsStateWithLifecycle()
+    val lastSyncedAt by repository.lastSyncedAt.collectAsStateWithLifecycle()
     val updateState by updater.state.collectAsStateWithLifecycle()
     val sharedPayload by sharedTextFlow.collectAsStateWithLifecycle()
+    val setupDeepLink by setupDeepLinkFlow.collectAsStateWithLifecycle()
 
     var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Trips) }
     var isGeneratingAi by remember { mutableStateOf(false) }
@@ -110,16 +117,34 @@ fun PlanLogApp(
         }
     }
 
+    LaunchedEffect(setupDeepLink) {
+        val raw = setupDeepLink ?: return@LaunchedEffect
+        onConsumeSetupDeepLink()
+        val parsed = SetupCodeCodec.decode(raw)
+        if (parsed != null) {
+            repository.applySetupPayload(parsed)
+            Toast.makeText(context, "PC 연동 설정이 적용되었습니다. 동기화를 시작합니다.", Toast.LENGTH_SHORT).show()
+            repository.syncNow()
+        } else {
+            Toast.makeText(context, "유효하지 않은 PlanLog 연결 링크입니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     PlanLogTheme {
         when (val screen = currentScreen) {
             is AppScreen.Trips -> {
                 TripsScreen(
                     trips = trips,
+                    syncStatus = syncStatus,
+                    lastSyncedAt = lastSyncedAt,
                     updateState = updateState,
                     skippedVersionCode = settings.skippedUpdateVersionCode,
                     isGeneratingAi = isGeneratingAi,
                     aiErrorMessage = aiErrorMessage,
                     onOpenTrip = { tripId -> currentScreen = AppScreen.TripDetail(tripId) },
+                    onSyncNow = {
+                        scope.launch { repository.syncNow() }
+                    },
                     onCreateTrip = { title, dest, date, days, travelers, budget, colorIdx, notes ->
                         val created = repository.createTrip(
                             title = title,
@@ -219,6 +244,8 @@ fun PlanLogApp(
                 BackHandler { currentScreen = AppScreen.Trips }
                 SettingsScreen(
                     settings = settings,
+                    syncStatus = syncStatus,
+                    repository = repository,
                     updateState = updateState,
                     onBack = { currentScreen = AppScreen.Trips },
                     onCheckUpdate = { updater.checkForUpdate(silentIfUpToDate = false) },

@@ -11,3 +11,5 @@ captures/
 *.keystore
 !debug.keystore
 release/
+web/local-config.js
+web/PlanLog_웹바로열기.bat

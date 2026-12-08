@@ -1,22 +1,48 @@
 package com.kkubunge.planlog.data
 
 import android.content.Context
+import android.os.Build
+import com.kkubunge.planlog.BuildConfig
 import com.kkubunge.planlog.model.AppSettings
 import com.kkubunge.planlog.model.ChecklistItem
 import com.kkubunge.planlog.model.PlanLogSnapshot
+import com.kkubunge.planlog.model.SetupPayload
 import com.kkubunge.planlog.model.SpotCategory
+import com.kkubunge.planlog.model.SyncStatus
 import com.kkubunge.planlog.model.TravelSpot
 import com.kkubunge.planlog.model.TripPlan
+import com.kkubunge.planlog.model.TripSyncMeta
+import com.kkubunge.planlog.network.GitHubSyncClient
+import com.kkubunge.planlog.network.RepoConnectionInfo
 import com.kkubunge.planlog.util.TripDateUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
-class PlanLogRepository(private val appContext: Context) {
+class PlanLogRepository(
+    private val appContext: Context,
+    private val syncClient: GitHubSyncClient = GitHubSyncClient(),
+) {
+
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
+    private var autoPushJob: Job? = null
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -27,37 +53,77 @@ class PlanLogRepository(private val appContext: Context) {
     private val storageFile: File
         get() = File(appContext.filesDir, "planlog_data.json")
 
+    private val syncMetaFile: File
+        get() = File(appContext.filesDir, "planlog_sync_meta.json")
+
     private val _trips = MutableStateFlow<List<TripPlan>>(emptyList())
     val trips: StateFlow<List<TripPlan>> = _trips.asStateFlow()
 
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
+    private val _syncMeta = MutableStateFlow(TripSyncMeta())
+
+    private val _syncStatus = MutableStateFlow<SyncStatus>(SyncStatus.Idle)
+    val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
+
+    private val _lastSyncedAt = MutableStateFlow(0L)
+    val lastSyncedAt: StateFlow<Long> = _lastSyncedAt.asStateFlow()
+
     init {
         loadFromDisk()
     }
 
     private fun loadFromDisk() {
+        val meta = if (syncMetaFile.exists()) {
+            runCatching {
+                json.decodeFromString<TripSyncMeta>(syncMetaFile.readText(Charsets.UTF_8))
+            }.getOrDefault(TripSyncMeta())
+        } else {
+            TripSyncMeta()
+        }
+        _syncMeta.value = meta
+        _lastSyncedAt.value = meta.lastSyncedAtMs
+
         val file = storageFile
         if (!file.exists()) {
             val sample = listOf(createDefaultSampleTrip())
             _trips.value = sample
-            _settings.value = AppSettings()
+            _settings.value = AppSettings(
+                syncRepo = BuildConfig.DEFAULT_DATA_REPO,
+                syncBranch = BuildConfig.DEFAULT_DATA_BRANCH,
+                deviceName = defaultDeviceName(),
+            )
             persistSnapshot()
-            return
+        } else {
+            val parsed = runCatching {
+                val raw = file.readText(Charsets.UTF_8)
+                json.decodeFromString<PlanLogSnapshot>(raw)
+            }.getOrNull()
+
+            if (parsed != null) {
+                _trips.value = parsed.trips.sortedByDescending { it.updatedAtMs }
+                _settings.value = parsed.settings.let { s ->
+                    s.copy(
+                        syncRepo = s.syncRepo.ifBlank { BuildConfig.DEFAULT_DATA_REPO },
+                        syncBranch = s.syncBranch.ifBlank { BuildConfig.DEFAULT_DATA_BRANCH },
+                        deviceName = s.deviceName.ifBlank { defaultDeviceName() },
+                    )
+                }
+            } else {
+                _trips.value = emptyList()
+                _settings.value = AppSettings(
+                    syncRepo = BuildConfig.DEFAULT_DATA_REPO,
+                    syncBranch = BuildConfig.DEFAULT_DATA_BRANCH,
+                    deviceName = defaultDeviceName(),
+                )
+            }
         }
 
-        val parsed = runCatching {
-            val raw = file.readText(Charsets.UTF_8)
-            json.decodeFromString<PlanLogSnapshot>(raw)
-        }.getOrNull()
-
-        if (parsed != null) {
-            _trips.value = parsed.trips.sortedByDescending { it.updatedAtMs }
-            _settings.value = parsed.settings
+        _syncStatus.value = if (_settings.value.syncToken.isBlank()) {
+            SyncStatus.NeedsConfig
         } else {
-            _trips.value = emptyList()
-            _settings.value = AppSettings()
+            SyncStatus.Idle
         }
     }
 
@@ -71,6 +137,20 @@ class PlanLogRepository(private val appContext: Context) {
             val target = storageFile
             val tmp = File(appContext.filesDir, "planlog_data.json.tmp")
             tmp.writeText(json.encodeToString(snapshot), Charsets.UTF_8)
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    @Synchronized
+    private fun persistSyncMeta() {
+        runCatching {
+            val target = syncMetaFile
+            val tmp = File(appContext.filesDir, "planlog_sync_meta.json.tmp")
+            tmp.writeText(json.encodeToString(_syncMeta.value), Charsets.UTF_8)
             if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) {
                 tmp.copyTo(target, overwrite = true)
@@ -111,6 +191,7 @@ class PlanLogRepository(private val appContext: Context) {
         )
         _trips.value = listOf(trip) + _trips.value
         persistSnapshot()
+        markPendingUploadAndSchedulePush(trip.id)
         return trip
     }
 
@@ -144,6 +225,12 @@ class PlanLogRepository(private val appContext: Context) {
     fun deleteTrip(tripId: String) {
         _trips.value = _trips.value.filterNot { it.id == tripId }
         persistSnapshot()
+        _syncMeta.value = _syncMeta.value.copy(
+            pendingUploadIds = _syncMeta.value.pendingUploadIds - tripId,
+            pendingDeleteIds = _syncMeta.value.pendingDeleteIds + tripId,
+        )
+        persistSyncMeta()
+        scheduleAutoPush()
     }
 
     fun addDayToTrip(tripId: String) {
@@ -258,8 +345,194 @@ class PlanLogRepository(private val appContext: Context) {
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        _settings.value = transform(_settings.value)
+        val updated = transform(_settings.value).let { s ->
+            s.copy(
+                syncRepo = s.syncRepo.trim().ifBlank { BuildConfig.DEFAULT_DATA_REPO },
+                syncBranch = s.syncBranch.trim().ifBlank { BuildConfig.DEFAULT_DATA_BRANCH },
+                syncToken = s.syncToken.trim(),
+                deviceName = s.deviceName.trim().ifBlank { defaultDeviceName() },
+            )
+        }
+        _settings.value = updated
         persistSnapshot()
+        if (updated.syncToken.isBlank()) {
+            _syncStatus.value = SyncStatus.NeedsConfig
+        } else if (_syncStatus.value is SyncStatus.NeedsConfig) {
+            _syncStatus.value = SyncStatus.Idle
+        }
+    }
+
+    fun applySetupPayload(payload: SetupPayload) {
+        updateSettings { s ->
+            s.copy(
+                syncRepo = payload.repo.trim(),
+                syncBranch = payload.branch.trim().ifBlank { BuildConfig.DEFAULT_DATA_BRANCH },
+                syncToken = payload.token.trim(),
+            )
+        }
+    }
+
+    suspend fun testSyncConnection(repo: String, token: String): Result<RepoConnectionInfo> {
+        return withContext(Dispatchers.IO) {
+            syncClient.testConnection(repo, token)
+        }
+    }
+
+    suspend fun createPrivateSyncRepo(repoInput: String, token: String): Result<RepoConnectionInfo> {
+        return withContext(Dispatchers.IO) {
+            syncClient.createPrivateRepo(repoInput, token)
+        }
+    }
+
+    fun triggerAutoSyncIfNeeded() {
+        val s = _settings.value
+        if (!s.autoSyncOnResume || s.syncToken.isBlank() || s.syncRepo.isBlank()) return
+        if (syncMutex.isLocked) return
+        syncScope.launch {
+            syncNow()
+        }
+    }
+
+    suspend fun syncNow(): Result<Int> = withContext(Dispatchers.IO) {
+        val currentSettings = _settings.value
+        if (currentSettings.syncToken.isBlank() || currentSettings.syncRepo.isBlank()) {
+            _syncStatus.value = SyncStatus.NeedsConfig
+            return@withContext Result.failure(IllegalStateException("PC 연동 설정(GitHub 토큰)이 필요합니다."))
+        }
+
+        syncMutex.withLock {
+            _syncStatus.value = SyncStatus.Syncing("원격 저장소와 동기화 중...")
+            runCatching {
+                val repo = currentSettings.syncRepo
+                val branch = currentSettings.syncBranch
+                val token = currentSettings.syncToken
+                var meta = _syncMeta.value
+
+                // 1. 대기 중인 삭제 처리
+                if (meta.pendingDeleteIds.isNotEmpty()) {
+                    for (delId in meta.pendingDeleteIds.toList()) {
+                        syncClient.deleteTripFile(
+                            repo = repo,
+                            branch = branch,
+                            tripId = delId,
+                            knownSha = meta.remoteShas[delId],
+                            message = "Delete trip $delId from ${currentSettings.deviceName}",
+                            token = token,
+                        )
+                        meta = meta.copy(
+                            remoteShas = meta.remoteShas - delId,
+                            pendingDeleteIds = meta.pendingDeleteIds - delId,
+                        )
+                    }
+                    _syncMeta.value = meta
+                    persistSyncMeta()
+                }
+
+                // 2. 원격 트리 조회
+                val remoteTree = syncClient.fetchTripTree(repo, branch, token).getOrThrow()
+                val localMap = _trips.value.associateBy { it.id }.toMutableMap()
+                val newRemoteShas = meta.remoteShas.toMutableMap()
+
+                // 3. 원격에서 새로 생겼거나 변경된 여행 다운로드
+                val toDownload = remoteTree.filter { (tripId, sha) ->
+                    tripId !in meta.pendingDeleteIds && meta.remoteShas[tripId] != sha
+                }
+
+                if (toDownload.isNotEmpty()) {
+                    _syncStatus.value = SyncStatus.Syncing("여행 ${toDownload.size}건 내려받는 중...")
+                    val downloaded = coroutineScope {
+                        toDownload.map { (tripId, sha) ->
+                            async {
+                                val remoteTrip = syncClient.fetchTripByBlobSha(repo, sha, token).getOrThrow()
+                                Triple(tripId, sha, remoteTrip)
+                            }
+                        }.awaitAll()
+                    }
+                    for ((tripId, sha, remoteTrip) in downloaded) {
+                        val localTrip = localMap[tripId]
+                        val isPendingLocal = tripId in meta.pendingUploadIds
+                        if (localTrip == null || !isPendingLocal || remoteTrip.updatedAtMs >= localTrip.updatedAtMs) {
+                            localMap[tripId] = remoteTrip
+                            meta = meta.copy(pendingUploadIds = meta.pendingUploadIds - tripId)
+                        }
+                        newRemoteShas[tripId] = sha
+                    }
+                }
+
+                // 4. 이전에 동기화됐지만 원격에서 삭제된 여행은 로컬에서도 제거
+                for (knownId in meta.remoteShas.keys) {
+                    if (knownId !in remoteTree && knownId !in meta.pendingUploadIds) {
+                        localMap.remove(knownId)
+                        newRemoteShas.remove(knownId)
+                    }
+                }
+
+                // 5. 로컬 전용 신규 여행 또는 수정 대기 여행 업로드
+                val uploadTargets = localMap.values.filter { trip ->
+                    trip.id in meta.pendingUploadIds || trip.id !in remoteTree
+                }
+                if (uploadTargets.isNotEmpty()) {
+                    _syncStatus.value = SyncStatus.Syncing("여행 ${uploadTargets.size}건 업로드 중...")
+                    for (trip in uploadTargets) {
+                        val sha = syncClient.putTripFile(
+                            repo = repo,
+                            branch = branch,
+                            trip = trip,
+                            message = "Sync trip ${trip.title} from ${currentSettings.deviceName}",
+                            token = token,
+                            existingSha = remoteTree[trip.id],
+                        ).getOrThrow()
+                        newRemoteShas[trip.id] = sha
+                        meta = meta.copy(pendingUploadIds = meta.pendingUploadIds - trip.id)
+                    }
+                }
+
+                val now = System.currentTimeMillis()
+                _trips.value = localMap.values.sortedByDescending { it.updatedAtMs }
+                persistSnapshot()
+
+                _syncMeta.value = meta.copy(
+                    remoteShas = newRemoteShas,
+                    lastSyncedAtMs = now,
+                )
+                persistSyncMeta()
+
+                _lastSyncedAt.value = now
+                _syncStatus.value = SyncStatus.Success(now, _trips.value.size)
+                _trips.value.size
+            }.onFailure { err ->
+                _syncStatus.value = SyncStatus.Error(err.message ?: "동기화 실패")
+            }
+        }
+    }
+
+    private fun markPendingUploadAndSchedulePush(tripId: String) {
+        _syncMeta.value = _syncMeta.value.copy(
+            pendingUploadIds = _syncMeta.value.pendingUploadIds + tripId,
+            pendingDeleteIds = _syncMeta.value.pendingDeleteIds - tripId,
+        )
+        persistSyncMeta()
+        scheduleAutoPush()
+    }
+
+    private fun scheduleAutoPush() {
+        val s = _settings.value
+        if (s.syncToken.isBlank() || s.syncRepo.isBlank()) return
+        autoPushJob?.cancel()
+        autoPushJob = syncScope.launch {
+            delay(1200L)
+            syncNow()
+        }
+    }
+
+    private fun defaultDeviceName(): String {
+        val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+        val model = Build.MODEL?.trim().orEmpty()
+        return if (model.startsWith(manufacturer, ignoreCase = true)) {
+            model
+        } else {
+            "$manufacturer $model".trim()
+        }.ifBlank { "Android" }
     }
 
     fun exportTripsJson(): String {
@@ -286,6 +559,7 @@ class PlanLogRepository(private val appContext: Context) {
             .sortedByDescending { it.updatedAtMs }
         _trips.value = updated
         persistSnapshot()
+        markPendingUploadAndSchedulePush(tripId)
     }
 
     private fun normalizeSpotOrder(spots: List<TravelSpot>): List<TravelSpot> {

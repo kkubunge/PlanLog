@@ -20,11 +20,12 @@ class MainActivity : ComponentActivity() {
         get() = application as App
 
     private val _sharedText = MutableStateFlow<SharedMapTextPayload?>(null)
+    private val _setupDeepLink = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             PlanLogApp(
@@ -34,6 +35,8 @@ class MainActivity : ComponentActivity() {
                 aiTripPlannerClient = app.aiTripPlannerClient,
                 sharedTextFlow = _sharedText.asStateFlow(),
                 onConsumeSharedText = { _sharedText.value = null },
+                setupDeepLinkFlow = _setupDeepLink.asStateFlow(),
+                onConsumeSetupDeepLink = { _setupDeepLink.value = null },
             )
         }
     }
@@ -41,22 +44,32 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
         app.updater.resumePendingInstallIfPermitted()
+        app.repository.triggerAutoSyncIfNeeded()
     }
 
-    private fun handleShareIntent(intent: Intent?) {
-        if (intent == null || intent.action != Intent.ACTION_SEND) return
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-        if (text.isNotEmpty()) {
-            _sharedText.value = SharedMapTextPayload(
-                requestId = System.currentTimeMillis(),
-                rawText = text,
-            )
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            val uriStr = intent.data.toString()
+            if (uriStr.startsWith("planlog://", ignoreCase = true)) {
+                _setupDeepLink.value = uriStr
+                return
+            }
+        }
+        if (intent.action == Intent.ACTION_SEND) {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            if (text.isNotEmpty()) {
+                _sharedText.value = SharedMapTextPayload(
+                    requestId = System.currentTimeMillis(),
+                    rawText = text,
+                )
+            }
         }
     }
 }

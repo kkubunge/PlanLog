@@ -75,7 +75,35 @@ data class AppSettings(
     val customTourApiKey: String = "",
     val customGeminiApiKey: String = "",
     val defaultTravelMode: String = "transit", // transit, driving, walking
+    val syncRepo: String = "kkubunge/PlanLog-Data",
+    val syncBranch: String = "main",
+    val syncToken: String = "",
+    val deviceName: String = "",
+    val autoSyncOnResume: Boolean = true,
 )
+
+@Serializable
+data class SetupPayload(
+    val repo: String,
+    val branch: String = "main",
+    val token: String,
+)
+
+@Serializable
+data class TripSyncMeta(
+    val remoteShas: Map<String, String> = emptyMap(),
+    val pendingUploadIds: Set<String> = emptySet(),
+    val pendingDeleteIds: Set<String> = emptySet(),
+    val lastSyncedAtMs: Long = 0L,
+)
+
+sealed interface SyncStatus {
+    data object NeedsConfig : SyncStatus
+    data object Idle : SyncStatus
+    data class Syncing(val message: String) : SyncStatus
+    data class Success(val syncedAtMillis: Long, val tripCount: Int) : SyncStatus
+    data class Error(val message: String) : SyncStatus
+}
 
 @Serializable
 data class PlanLogSnapshot(

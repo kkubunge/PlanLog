@@ -1,0 +1,983 @@
+(() => {
+  const STORAGE_KEY = "planlog_web_settings_v1";
+  const CACHE_KEY = "planlog_web_trips_v1";
+  const DEFAULT_REPO = "kkubunge/PlanLog-Data";
+  const DEFAULT_BRANCH = "main";
+  const WEB_BASE_URL = "https://kkubunge.github.io/PlanLog/";
+
+  const COVER_COLORS = ["#1D6FA5", "#E76F51", "#2A9D8F", "#5E60CE", "#D97706"];
+  const DAY_COLORS = ["#E76F51", "#1D6FA5", "#2A9D8F", "#E9963A", "#7B5EA7", "#D64576"];
+  const CATEGORY_LABELS = {
+    SIGHTSEEING: "관광지",
+    FOOD: "맛집",
+    CAFE: "카페",
+    HOTEL: "숙소",
+    SHOPPING: "쇼핑",
+    TRANSPORT: "교통/이동",
+    ACTIVITY: "액티비티",
+    ETC: "기타",
+  };
+
+  let settings = loadSettings();
+  let trips = loadCachedTrips();
+  let remoteShas = {};
+  let selectedTripId = trips[0]?.id || null;
+  let selectedDay = 1; // 0 = 전체
+  let activeView = "timeline";
+  let editingTripId = null;
+  let editingSpotId = null;
+  let isSyncing = false;
+  let mapInstance = null;
+  let mapLayerGroup = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function dayColor(day) {
+    return DAY_COLORS[(Math.max(1, day) - 1) % DAY_COLORS.length];
+  }
+
+  function uuid() {
+    if (crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "id_" + Date.now() + "_" + Math.random().toString(16).slice(2, 8);
+  }
+
+  // UTF-8 안전 Base64 / Base64URL
+  function bytesToBase64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+  function textToBase64(text) {
+    return bytesToBase64(new TextEncoder().encode(text));
+  }
+  function base64ToText(b64) {
+    const clean = b64.replace(/\s+/g, "");
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  function toBase64Url(text) {
+    return textToBase64(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function decodeSetupCode(rawInput) {
+    const trimmed = String(rawInput || "").trim();
+    if (!trimmed) return null;
+    let candidate = trimmed;
+    if (/^planlog:\/\//i.test(trimmed)) {
+      const qIdx = trimmed.indexOf("?");
+      if (qIdx < 0) return null;
+      const p = new URLSearchParams(trimmed.slice(qIdx + 1));
+      candidate = p.get("data") || p.get("setup") || "";
+    } else if (trimmed.includes("#")) {
+      const p = new URLSearchParams(trimmed.slice(trimmed.indexOf("#") + 1));
+      candidate = p.get("setup") || p.get("data") || candidate;
+    } else if (/^(setup|data)=/i.test(trimmed)) {
+      const p = new URLSearchParams(trimmed);
+      candidate = p.get("setup") || p.get("data") || "";
+    }
+    if (!candidate) return null;
+    try { candidate = decodeURIComponent(candidate).trim(); } catch (_) {}
+
+    if (candidate.startsWith("{")) {
+      try {
+        const o = JSON.parse(candidate);
+        if (o.repo && o.token) return { repo: o.repo.trim(), branch: (o.branch || DEFAULT_BRANCH).trim(), token: o.token.trim() };
+      } catch (_) {}
+      return null;
+    }
+
+    try {
+      let norm = candidate.replace(/-/g, "+").replace(/_/g, "/");
+      if (norm.length % 4) norm += "=".repeat(4 - (norm.length % 4));
+      const o = JSON.parse(base64ToText(norm));
+      if (o.repo && o.token) return { repo: o.repo.trim(), branch: (o.branch || DEFAULT_BRANCH).trim(), token: o.token.trim() };
+    } catch (_) {}
+    return null;
+  }
+
+  function loadSettings() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") || {}; } catch (_) {}
+    const localCfg = window.PLANLOG_LOCAL_CONFIG || null;
+    const hashCfg = window.location.hash ? decodeSetupCode(window.location.hash) : null;
+    if (hashCfg) {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    const merged = {
+      repo: (hashCfg?.repo || localCfg?.repo || saved.repo || DEFAULT_REPO).trim(),
+      branch: (hashCfg?.branch || localCfg?.branch || saved.branch || DEFAULT_BRANCH).trim(),
+      token: (hashCfg?.token || localCfg?.token || saved.token || "").trim(),
+      deviceName: (localCfg?.deviceName || saved.deviceName || "내 PC").trim(),
+    };
+    if (hashCfg) localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    return merged;
+  }
+
+  function saveSettings(next) {
+    settings = { ...settings, ...next };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  }
+
+  function loadCachedTrips() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(CACHE_KEY) || "[]");
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  function persistCachedTrips() {
+    trips.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+    localStorage.setItem(CACHE_KEY, JSON.stringify(trips));
+  }
+
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => el.classList.add("hidden"), 2600);
+  }
+
+  function formatWon(n) {
+    return (Number(n || 0)).toLocaleString("ko-KR") + "원";
+  }
+
+  function formatDayLabel(startDate, dayNum) {
+    if (!startDate) return `Day ${dayNum}`;
+    const parts = startDate.split("-").map(Number);
+    if (parts.length !== 3) return `Day ${dayNum}`;
+    const d = new Date(parts[0], parts[1] - 1, parts[2] + (dayNum - 1));
+    const wd = ["일", "월", "화", "수", "목", "금", "토"][d.getDay()];
+    return `Day ${dayNum} · ${d.getMonth() + 1}/${d.getDate()}(${wd})`;
+  }
+
+  function haversineMeters(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLng = ((lng2 - lng1) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+  }
+
+  // GitHub API
+  async function ghFetch(url, options = {}) {
+    const resp = await fetch(url, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${settings.token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(options.headers || {}),
+      },
+    });
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try {
+        const j = await resp.json();
+        if (j.message) msg = `${resp.status}: ${j.message}`;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    return resp.json();
+  }
+
+  async function syncNow() {
+    if (isSyncing) return;
+    if (!settings.token || !settings.repo) {
+      $("syncStatusText").textContent = "GitHub 연결 설정이 필요합니다";
+      $("emptyNotice").classList.remove("hidden");
+      return;
+    }
+    $("emptyNotice").classList.add("hidden");
+    isSyncing = true;
+    $("syncStatusText").textContent = "동기화 중...";
+
+    try {
+      const repo = settings.repo.trim();
+      const branch = settings.branch.trim() || "main";
+      let commitSha = null;
+      try {
+        const ref = await ghFetch(`https://api.github.com/repos/${repo}/git/ref/heads/${branch}`);
+        commitSha = ref?.object?.sha || null;
+      } catch (e) {
+        if (!String(e.message).includes("404")) throw e;
+      }
+
+      const remoteTree = {};
+      if (commitSha) {
+        const treeRes = await ghFetch(`https://api.github.com/repos/${repo}/git/trees/${commitSha}?recursive=1`);
+        for (const item of treeRes.tree || []) {
+          if (item.type === "blob" && item.path.startsWith("trips/") && item.path.endsWith(".json")) {
+            const tripId = item.path.slice("trips/".length, -".json".length);
+            remoteTree[tripId] = item.sha;
+          }
+        }
+      }
+
+      const localMap = Object.fromEntries(trips.map((t) => [t.id, t]));
+      const nextTrips = [];
+
+      // 원격에서 신규/변경된 여행 가져오기
+      for (const [tripId, sha] of Object.entries(remoteTree)) {
+        if (remoteShas[tripId] === sha && localMap[tripId]) {
+          nextTrips.push(localMap[tripId]);
+        } else {
+          const blob = await ghFetch(`https://api.github.com/repos/${repo}/git/blobs/${sha}`);
+          const jsonStr = base64ToText(blob.content || "");
+          const remoteTrip = JSON.parse(jsonStr);
+          const localTrip = localMap[tripId];
+          if (localTrip && (localTrip.updatedAtMs || 0) > (remoteTrip.updatedAtMs || 0)) {
+            nextTrips.push(localTrip);
+          } else {
+            nextTrips.push(remoteTrip);
+            remoteShas[tripId] = sha;
+          }
+        }
+      }
+
+      // 로컬에만 있는 여행(아직 미업로드) 보존
+      for (const t of trips) {
+        if (!remoteTree[t.id] && !remoteShas[t.id]) {
+          nextTrips.push(t);
+          await pushTripToRemote(t);
+        }
+      }
+
+      trips = nextTrips;
+      persistCachedTrips();
+      if (!trips.some((t) => t.id === selectedTripId)) {
+        selectedTripId = trips[0]?.id || null;
+      }
+
+      const nowStr = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+      $("syncStatusText").textContent = `동기화 완료 · ${nowStr} (${trips.length}개 여행)`;
+      renderAll();
+    } catch (err) {
+      $("syncStatusText").textContent = `동기화 오류: ${err.message}`;
+      toast(`동기화 오류: ${err.message}`);
+    } finally {
+      isSyncing = false;
+    }
+  }
+
+  async function pushTripToRemote(trip) {
+    if (!settings.token || !settings.repo) return;
+    const repo = settings.repo.trim();
+    const branch = settings.branch.trim() || "main";
+    const path = `trips/${trip.id}.json`;
+    const url = `https://api.github.com/repos/${repo}/contents/${path}`;
+
+    let sha = remoteShas[trip.id] || null;
+    if (!sha) {
+      try {
+        const cur = await ghFetch(`${url}?ref=${branch}`);
+        sha = cur.sha;
+      } catch (_) {}
+    }
+
+    const body = {
+      message: `Sync trip ${trip.title} from ${settings.deviceName}`,
+      content: textToBase64(JSON.stringify(trip, null, 2)),
+      branch,
+      ...(sha ? { sha } : {}),
+    };
+
+    const res = await ghFetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res?.content?.sha) {
+      remoteShas[trip.id] = res.content.sha;
+    }
+  }
+
+  async function deleteTripFromRemote(tripId) {
+    if (!settings.token || !settings.repo) return;
+    const repo = settings.repo.trim();
+    const branch = settings.branch.trim() || "main";
+    const path = `trips/${tripId}.json`;
+    const url = `https://api.github.com/repos/${repo}/contents/${path}`;
+
+    let sha = remoteShas[tripId] || null;
+    if (!sha) {
+      try {
+        const cur = await ghFetch(`${url}?ref=${branch}`);
+        sha = cur.sha;
+      } catch (_) { return; }
+    }
+    if (!sha) return;
+
+    await ghFetch(url, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: `Delete trip ${tripId}`, sha, branch }),
+    });
+    delete remoteShas[tripId];
+  }
+
+  async function saveTripAndSync(trip) {
+    trip.updatedAtMs = Date.now();
+    const idx = trips.findIndex((t) => t.id === trip.id);
+    if (idx >= 0) trips[idx] = trip;
+    else trips.unshift(trip);
+    persistCachedTrips();
+    renderAll();
+
+    try {
+      await pushTripToRemote(trip);
+      const nowStr = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+      $("syncStatusText").textContent = `저장 및 동기화 완료 · ${nowStr}`;
+    } catch (err) {
+      toast(`원격 저장 실패: ${err.message}`);
+    }
+  }
+
+  function currentTrip() {
+    return trips.find((t) => t.id === selectedTripId) || null;
+  }
+
+  function spotsForDay(trip, day) {
+    return (trip.spots || [])
+      .filter((s) => s.dayNumber === day)
+      .sort((a, b) => (a.orderIndex - b.orderIndex) || String(a.startTime).localeCompare(String(b.startTime)));
+  }
+
+  // 렌더링
+  function renderAll() {
+    renderTripList();
+    renderTripDetail();
+    renderMap();
+  }
+
+  function renderTripList() {
+    const q = $("tripSearchInput").value.trim().toLowerCase();
+    const listEl = $("tripList");
+    listEl.innerHTML = "";
+    const filtered = trips.filter((t) =>
+      !q || (t.title || "").toLowerCase().includes(q) || (t.destination || "").toLowerCase().includes(q)
+    );
+    for (const t of filtered) {
+      const div = document.createElement("div");
+      div.className = "trip-item" + (t.id === selectedTripId ? " active" : "");
+      div.innerHTML = `
+        <div class="trip-item-title">${escapeHtml(t.title)}</div>
+        <div class="trip-item-meta">${escapeHtml(t.destination)} · ${t.dayCount}일 · 장소 ${(t.spots || []).length}곳</div>
+      `;
+      div.onclick = () => {
+        selectedTripId = t.id;
+        selectedDay = 1;
+        renderAll();
+      };
+      listEl.appendChild(div);
+    }
+  }
+
+  function renderTripDetail() {
+    const trip = currentTrip();
+    if (!trip) {
+      $("noTripSelected").classList.remove("hidden");
+      $("tripDetailContainer").classList.add("hidden");
+      return;
+    }
+    $("noTripSelected").classList.add("hidden");
+    $("tripDetailContainer").classList.remove("hidden");
+
+    const banner = $("tripBanner");
+    banner.style.background = COVER_COLORS[(trip.coverColorIndex || 0) % COVER_COLORS.length];
+    $("tripTitleHeading").textContent = trip.title;
+    $("tripMetaLine").textContent = `${trip.destination} · ${trip.startDate} (${trip.dayCount}일) · ${trip.travelerCount || 1}명`;
+
+    if (trip.notes) {
+      $("tripNotesBox").textContent = trip.notes;
+      $("tripNotesBox").classList.remove("hidden");
+    } else {
+      $("tripNotesBox").classList.add("hidden");
+    }
+
+    // 일차 탭
+    const dayTabsEl = $("dayTabs");
+    dayTabsEl.innerHTML = "";
+    const allBtn = document.createElement("button");
+    allBtn.className = "day-pill" + (selectedDay === 0 ? " active" : "");
+    if (selectedDay === 0) allBtn.style.background = "#1D6FA5";
+    allBtn.textContent = `전체 (${(trip.spots || []).length})`;
+    allBtn.onclick = () => { selectedDay = 0; renderTripDetail(); renderMap(); };
+    dayTabsEl.appendChild(allBtn);
+
+    for (let d = 1; d <= (trip.dayCount || 1); d++) {
+      const btn = document.createElement("button");
+      const cnt = spotsForDay(trip, d).length;
+      btn.className = "day-pill" + (selectedDay === d ? " active" : "");
+      if (selectedDay === d) btn.style.background = dayColor(d);
+      btn.textContent = `${formatDayLabel(trip.startDate, d)} (${cnt})`;
+      btn.onclick = () => { selectedDay = d; renderTripDetail(); renderMap(); };
+      dayTabsEl.appendChild(btn);
+    }
+
+    const addDayBtn = document.createElement("button");
+    addDayBtn.className = "day-pill";
+    addDayBtn.textContent = "+ Day 추가";
+    addDayBtn.onclick = async () => {
+      trip.dayCount = (trip.dayCount || 1) + 1;
+      selectedDay = trip.dayCount;
+      await saveTripAndSync(trip);
+    };
+    dayTabsEl.appendChild(addDayBtn);
+
+    // 뷰 전환
+    $("timelineView").classList.toggle("hidden", activeView !== "timeline");
+    $("budgetView").classList.toggle("hidden", activeView !== "budget");
+
+    if (activeView === "timeline") renderTimeline(trip);
+    else renderBudgetAndChecklist(trip);
+  }
+
+  function renderTimeline(trip) {
+    const listEl = $("spotTimelineList");
+    listEl.innerHTML = "";
+
+    const daysToShow = selectedDay === 0
+      ? Array.from({ length: trip.dayCount || 1 }, (_, i) => i + 1)
+      : [selectedDay];
+
+    let totalRendered = 0;
+    for (const day of daysToShow) {
+      const daySpots = spotsForDay(trip, day);
+      if (selectedDay === 0) {
+        const hdr = document.createElement("div");
+        hdr.className = "day-section-head";
+        hdr.style.color = dayColor(day);
+        hdr.innerHTML = `<span>${formatDayLabel(trip.startDate, day)}</span>`;
+        listEl.appendChild(hdr);
+      }
+
+      daySpots.forEach((spot, idx) => {
+        totalRendered++;
+        const card = document.createElement("div");
+        card.className = "spot-card";
+        const color = dayColor(spot.dayNumber);
+        card.innerHTML = `
+          <div class="spot-seq-col">
+            <div class="spot-seq-badge" style="background:${color}">${idx + 1}</div>
+            <div class="spot-time">${escapeHtml(spot.startTime || "")}</div>
+          </div>
+          <div class="spot-body">
+            <div class="spot-top-row">
+              <div>
+                <span class="spot-cat" style="color:${color}">${CATEGORY_LABELS[spot.category] || "관광지"}</span>
+                <span class="small muted">${spot.durationMinutes || 60}분</span>
+              </div>
+              <input type="checkbox" ${spot.isCompleted ? "checked" : ""} class="no-print" />
+            </div>
+            <div class="spot-title ${spot.isCompleted ? "done" : ""}">${escapeHtml(spot.title)}</div>
+            ${spot.address ? `<div class="spot-sub">${escapeHtml(spot.address)}</div>` : ""}
+            ${spot.memo ? `<div class="spot-memo">${escapeHtml(spot.memo)}</div>` : ""}
+            ${spot.estimatedCostWon > 0 ? `<div class="spot-cost">예상 경비: ${formatWon(spot.estimatedCostWon)}</div>` : ""}
+            <div class="spot-actions no-print">
+              <button class="btn btn-sm" data-act="gmaps">🗺️ 구글맵</button>
+              <div>
+                <button class="btn btn-sm" data-act="up">↑</button>
+                <button class="btn btn-sm" data-act="down">↓</button>
+                <button class="btn btn-sm" data-act="edit">수정</button>
+                <button class="btn btn-sm" data-act="del">삭제</button>
+              </div>
+            </div>
+          </div>
+        `;
+
+        card.querySelector("input[type=checkbox]").onchange = async () => {
+          spot.isCompleted = !spot.isCompleted;
+          await saveTripAndSync(trip);
+        };
+        card.querySelector('[data-act="gmaps"]').onclick = () => openSpotGoogleMaps(spot);
+        card.querySelector('[data-act="up"]').onclick = () => moveSpot(trip, spot, -1);
+        card.querySelector('[data-act="down"]').onclick = () => moveSpot(trip, spot, 1);
+        card.querySelector('[data-act="edit"]').onclick = () => openSpotModal(spot);
+        card.querySelector('[data-act="del"]').onclick = async () => {
+          trip.spots = (trip.spots || []).filter((s) => s.id !== spot.id);
+          await saveTripAndSync(trip);
+        };
+        listEl.appendChild(card);
+
+        const nextSpot = daySpots[idx + 1];
+        if (nextSpot) {
+          const conn = document.createElement("div");
+          conn.className = "connector-row";
+          const dist = (spot.latitude && spot.longitude && nextSpot.latitude && nextSpot.longitude)
+            ? `${haversineMeters(spot.latitude, spot.longitude, nextSpot.latitude, nextSpot.longitude).toLocaleString()}m 이동`
+            : "다음 장소 이동";
+          conn.innerHTML = `<span>↓ ${dist}</span><button class="btn btn-sm no-print">구글맵 길찾기</button>`;
+          conn.querySelector("button").onclick = () => openDirectionsGoogleMaps(spot, nextSpot);
+          listEl.appendChild(conn);
+        }
+      });
+    }
+
+    if (totalRendered === 0) {
+      listEl.innerHTML = `<div class="card muted">등록된 장소가 없습니다. <strong>＋ 장소 추가</strong>를 눌러 일정을 채워보세요.</div>`;
+    }
+  }
+
+  async function moveSpot(trip, spot, delta) {
+    const daySpots = spotsForDay(trip, spot.dayNumber);
+    const idx = daySpots.findIndex((s) => s.id === spot.id);
+    const swapIdx = idx + delta;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= daySpots.length) return;
+    [daySpots[idx], daySpots[swapIdx]] = [daySpots[swapIdx], daySpots[idx]];
+    daySpots.forEach((s, i) => { s.orderIndex = i; });
+    await saveTripAndSync(trip);
+  }
+
+  function renderBudgetAndChecklist(trip) {
+    const total = (trip.spots || []).reduce((acc, s) => acc + Number(s.estimatedCostWon || 0), 0);
+    const perPerson = Math.round(total / Math.max(1, trip.travelerCount || 1));
+    let html = `<div><strong>총 예상 지출:</strong> ${formatWon(total)} (1인당 ${formatWon(perPerson)})</div>`;
+    if (trip.budgetWon > 0) {
+      html += `<div class="muted">목표 예산: ${formatWon(trip.budgetWon)}</div>`;
+    }
+    for (let d = 1; d <= (trip.dayCount || 1); d++) {
+      const dc = spotsForDay(trip, d).reduce((acc, s) => acc + Number(s.estimatedCostWon || 0), 0);
+      html += `<div>• Day ${d}: ${formatWon(dc)}</div>`;
+    }
+    $("budgetSummaryContent").innerHTML = html;
+
+    const clEl = $("checklistItems");
+    clEl.innerHTML = "";
+    for (const item of trip.checklist || []) {
+      const row = document.createElement("div");
+      row.className = "check-row";
+      row.innerHTML = `
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" ${item.isChecked ? "checked" : ""} />
+          <span style="${item.isChecked ? "text-decoration:line-through;color:var(--muted)" : ""}">${escapeHtml(item.title)}</span>
+        </label>
+        <button class="btn btn-sm">삭제</button>
+      `;
+      row.querySelector("input").onchange = async () => {
+        item.isChecked = !item.isChecked;
+        await saveTripAndSync(trip);
+      };
+      row.querySelector("button").onclick = async () => {
+        trip.checklist = (trip.checklist || []).filter((c) => c.id !== item.id);
+        await saveTripAndSync(trip);
+      };
+      clEl.appendChild(row);
+    }
+  }
+
+  // Leaflet 동선 지도
+  function ensureMap() {
+    if (mapInstance || typeof L === "undefined") return;
+    mapInstance = L.map("mapContainer").setView([37.5665, 126.9780], 12);
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+      attribution: "&copy; OpenStreetMap &copy; CARTO",
+      maxZoom: 19,
+    }).addTo(mapInstance);
+    mapLayerGroup = L.layerGroup().addTo(mapInstance);
+
+    mapInstance.on("click", (e) => {
+      if (!$("spotModal").classList.contains("hidden")) {
+        $("mSpotLat").value = e.latlng.lat.toFixed(6);
+        $("mSpotLng").value = e.latlng.lng.toFixed(6);
+        toast("지도 클릭 좌표가 입력되었습니다.");
+      }
+    });
+  }
+
+  function renderMap() {
+    ensureMap();
+    if (!mapInstance || !mapLayerGroup) return;
+    mapLayerGroup.clearLayers();
+    const trip = currentTrip();
+    if (!trip) return;
+
+    const spots = selectedDay === 0
+      ? (trip.spots || [])
+      : spotsForDay(trip, selectedDay);
+    const valid = spots.filter((s) => Number.isFinite(s.latitude) && Number.isFinite(s.longitude));
+
+    $("mapTitle").textContent = selectedDay === 0 ? "전체 동선 지도" : `Day ${selectedDay} 동선 지도`;
+    if (valid.length === 0) return;
+
+    const bounds = [];
+    const byDay = {};
+    for (const s of valid) {
+      byDay[s.dayNumber] = byDay[s.dayNumber] || [];
+      byDay[s.dayNumber].push(s);
+    }
+
+    for (const [dayStr, list] of Object.entries(byDay)) {
+      const color = dayColor(Number(dayStr));
+      const latlngs = list.map((s) => [s.latitude, s.longitude]);
+      if (latlngs.length > 1) {
+        L.polyline(latlngs, { color, weight: 4, dashArray: "8, 6", opacity: 0.85 }).addTo(mapLayerGroup);
+      }
+      list.forEach((s, idx) => {
+        bounds.push([s.latitude, s.longitude]);
+        const icon = L.divIcon({
+          className: "",
+          html: `<div style="width:26px;height:26px;border-radius:50%;background:${color};color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${idx + 1}</div>`,
+          iconSize: [26, 26],
+          iconAnchor: [13, 13],
+        });
+        L.marker([s.latitude, s.longitude], { icon })
+          .bindPopup(`<strong>Day ${s.dayNumber} · ${escapeHtml(s.title)}</strong><br/>${escapeHtml(s.startTime || "")} ${escapeHtml(s.address || "")}`)
+          .addTo(mapLayerGroup);
+      });
+    }
+
+    if (bounds.length === 1) mapInstance.setView(bounds[0], 14);
+    else if (bounds.length > 1) mapInstance.fitBounds(bounds, { padding: [32, 32] });
+  }
+
+  // Google Maps 열기
+  function openSpotGoogleMaps(spot) {
+    const q = (spot.latitude && spot.longitude)
+      ? `${spot.latitude},${spot.longitude}`
+      : encodeURIComponent(`${spot.title} ${spot.address || ""}`.trim());
+    window.open(`https://www.google.com/maps/search/?api=1&query=${q}`, "_blank");
+  }
+
+  function openDirectionsGoogleMaps(from, to) {
+    const o = (from.latitude && from.longitude) ? `${from.latitude},${from.longitude}` : encodeURIComponent(from.title);
+    const d = (to.latitude && to.longitude) ? `${to.latitude},${to.longitude}` : encodeURIComponent(to.title);
+    window.open(`https://www.google.com/maps/dir/?api=1&origin=${o}&destination=${d}&travelmode=transit`, "_blank");
+  }
+
+  function openDayRouteGoogleMaps() {
+    const trip = currentTrip();
+    if (!trip) return;
+    const list = spotsForDay(trip, selectedDay === 0 ? 1 : selectedDay);
+    if (!list.length) return toast("경로를 열 수 있는 장소가 없습니다.");
+    if (list.length === 1) return openSpotGoogleMaps(list[0]);
+    const q = (s) => (s.latitude && s.longitude) ? `${s.latitude},${s.longitude}` : `${s.title} ${s.address || ""}`.trim();
+    const origin = encodeURIComponent(q(list[0]));
+    const dest = encodeURIComponent(q(list[list.length - 1]));
+    const wp = list.slice(1, -1).slice(0, 9).map((s) => q(s)).join("|");
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}${wp ? `&waypoints=${encodeURIComponent(wp)}` : ""}&travelmode=transit`;
+    window.open(url, "_blank");
+  }
+
+  // 모달 핸들러
+  function openTripModal(trip = null) {
+    editingTripId = trip ? trip.id : null;
+    $("tripModalTitle").textContent = trip ? "여행 정보 수정" : "새 여행 만들기";
+    $("mTripTitle").value = trip?.title || "";
+    $("mTripDest").value = trip?.destination || "";
+    $("mTripStart").value = trip?.startDate || new Date().toISOString().slice(0, 10);
+    $("mTripDays").value = trip?.dayCount || 3;
+    $("mTripTravelers").value = trip?.travelerCount || 2;
+    $("mTripBudget").value = trip?.budgetWon || 0;
+    $("mTripColor").value = String(trip?.coverColorIndex || 0);
+    $("mTripNotes").value = trip?.notes || "";
+    $("tripModal").classList.remove("hidden");
+  }
+
+  function openSpotModal(spot = null) {
+    const trip = currentTrip();
+    if (!trip) return;
+    editingSpotId = spot ? spot.id : null;
+    $("spotModalTitle").textContent = spot ? "장소 수정" : "장소 추가";
+    $("mSpotSearch").value = "";
+    $("spotSearchResults").classList.add("hidden");
+    $("mSpotGmapsLink").value = "";
+    $("mSpotDay").value = spot?.dayNumber || (selectedDay > 0 ? selectedDay : 1);
+    $("mSpotTime").value = spot?.startTime || "10:00";
+    $("mSpotDuration").value = spot?.durationMinutes || 60;
+    $("mSpotTitle").value = spot?.title || "";
+    $("mSpotCategory").value = spot?.category || "SIGHTSEEING";
+    $("mSpotAddress").value = spot?.address || "";
+    $("mSpotLat").value = spot?.latitude ?? "";
+    $("mSpotLng").value = spot?.longitude ?? "";
+    $("mSpotCost").value = spot?.estimatedCostWon || 0;
+    $("mSpotMemo").value = spot?.memo || "";
+    $("spotModal").classList.remove("hidden");
+  }
+
+  function openPhoneModal() {
+    if (!settings.token || !settings.repo) {
+      toast("먼저 연결 설정에서 GitHub 토큰을 저장해 주세요.");
+      openSettingsModal();
+      return;
+    }
+    const payload = { repo: settings.repo, branch: settings.branch || "main", token: settings.token };
+    const code = toBase64Url(JSON.stringify(payload));
+    $("bookmarkUrlOutput").value = `${WEB_BASE_URL}#setup=${code}`;
+    $("setupCodeOutput").value = `planlog://setup?data=${encodeURIComponent(code)}`;
+    $("phoneModal").classList.remove("hidden");
+  }
+
+  function openSettingsModal() {
+    $("cfgQuickCode").value = "";
+    $("cfgRepo").value = settings.repo || DEFAULT_REPO;
+    $("cfgBranch").value = settings.branch || DEFAULT_BRANCH;
+    $("cfgDeviceName").value = settings.deviceName || "내 PC";
+    $("cfgToken").value = settings.token || "";
+    $("cfgStatus").textContent = "";
+    $("settingsModal").classList.remove("hidden");
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // 이벤트 바인딩
+  document.querySelectorAll("[data-close]").forEach((btn) => {
+    btn.onclick = () => $(btn.getAttribute("data-close")).classList.add("hidden");
+  });
+
+  $("syncBtn").onclick = syncNow;
+  $("newTripBtn").onclick = () => openTripModal(null);
+  $("editTripBtn").onclick = () => openTripModal(currentTrip());
+  $("printPdfBtn").onclick = () => window.print();
+  $("openDayGoogleRouteBtn").onclick = openDayRouteGoogleMaps;
+  $("addSpotBtn").onclick = () => openSpotModal(null);
+  $("phoneConnectBtn").onclick = openPhoneModal;
+  $("settingsBtn").onclick = openSettingsModal;
+  $("openSettingsFromNotice").onclick = openSettingsModal;
+  $("tripSearchInput").oninput = renderTripList;
+
+  $("themeBtn").onclick = () => {
+    document.body.classList.toggle("dark");
+    $("themeBtn").textContent = document.body.classList.contains("dark") ? "☀️" : "🌙";
+  };
+
+  document.querySelectorAll(".view-tab").forEach((tab) => {
+    tab.onclick = () => {
+      document.querySelectorAll(".view-tab").forEach((t) => t.classList.remove("active"));
+      tab.classList.add("active");
+      activeView = tab.dataset.view;
+      renderTripDetail();
+    };
+  });
+
+  $("deleteTripBtn").onclick = async () => {
+    const trip = currentTrip();
+    if (!trip || !confirm(`'${trip.title}' 여행을 삭제할까요?`)) return;
+    trips = trips.filter((t) => t.id !== trip.id);
+    selectedTripId = trips[0]?.id || null;
+    persistCachedTrips();
+    renderAll();
+    try { await deleteTripFromRemote(trip.id); } catch (_) {}
+  };
+
+  $("saveTripModalBtn").onclick = async () => {
+    const dest = $("mTripDest").value.trim() || "여행지";
+    const title = $("mTripTitle").value.trim() || `${dest} 여행`;
+    const existing = editingTripId ? trips.find((t) => t.id === editingTripId) : null;
+    const now = Date.now();
+    const trip = existing ? { ...existing } : {
+      id: uuid(),
+      spots: [],
+      checklist: [
+        { id: uuid(), title: "신분증 / 운전면허증", category: "필수", isChecked: false },
+        { id: uuid(), title: "보조배터리 & 충전 케이블", category: "전자기기", isChecked: false },
+      ],
+      createdAtMs: now,
+    };
+    trip.title = title;
+    trip.destination = dest;
+    trip.startDate = $("mTripStart").value || new Date().toISOString().slice(0, 10);
+    trip.dayCount = Math.max(1, Number($("mTripDays").value || 3));
+    trip.travelerCount = Math.max(1, Number($("mTripTravelers").value || 2));
+    trip.budgetWon = Math.max(0, Number($("mTripBudget").value || 0));
+    trip.coverColorIndex = Number($("mTripColor").value || 0);
+    trip.notes = $("mTripNotes").value.trim();
+    selectedTripId = trip.id;
+    $("tripModal").classList.add("hidden");
+    await saveTripAndSync(trip);
+  };
+
+  $("saveSpotModalBtn").onclick = async () => {
+    const trip = currentTrip();
+    if (!trip) return;
+    const title = $("mSpotTitle").value.trim();
+    if (!title) return toast("장소명을 입력해 주세요.");
+    const dayNumber = Math.max(1, Number($("mSpotDay").value || 1));
+    if (dayNumber > trip.dayCount) trip.dayCount = dayNumber;
+
+    const existing = editingSpotId ? (trip.spots || []).find((s) => s.id === editingSpotId) : null;
+    const lat = $("mSpotLat").value ? Number($("mSpotLat").value) : null;
+    const lng = $("mSpotLng").value ? Number($("mSpotLng").value) : null;
+
+    const spot = {
+      id: existing?.id || uuid(),
+      dayNumber,
+      orderIndex: existing?.orderIndex ?? spotsForDay(trip, dayNumber).length,
+      title,
+      category: $("mSpotCategory").value,
+      startTime: $("mSpotTime").value || "10:00",
+      durationMinutes: Math.max(10, Number($("mSpotDuration").value || 60)),
+      address: $("mSpotAddress").value.trim(),
+      latitude: Number.isFinite(lat) ? lat : null,
+      longitude: Number.isFinite(lng) ? lng : null,
+      estimatedCostWon: Math.max(0, Number($("mSpotCost").value || 0)),
+      memo: $("mSpotMemo").value.trim(),
+      imageUrl: existing?.imageUrl || "",
+      googleMapsUrl: existing?.googleMapsUrl || "",
+      isCompleted: existing?.isCompleted || false,
+    };
+    trip.spots = existing
+      ? trip.spots.map((s) => (s.id === spot.id ? spot : s))
+      : [...(trip.spots || []), spot];
+
+    selectedDay = dayNumber;
+    $("spotModal").classList.add("hidden");
+    await saveTripAndSync(trip);
+  };
+
+  $("searchSpotBtn").onclick = async () => {
+    const q = $("mSpotSearch").value.trim();
+    if (q.length < 2) return;
+    const resEl = $("spotSearchResults");
+    resEl.innerHTML = `<div class="search-result-item">검색 중...</div>`;
+    resEl.classList.remove("hidden");
+    try {
+      const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&limit=6&accept-language=ko,en`);
+      const items = await resp.json();
+      resEl.innerHTML = "";
+      if (!items.length) {
+        resEl.innerHTML = `<div class="search-result-item muted">검색 결과가 없습니다.</div>`;
+        return;
+      }
+      for (const item of items) {
+        const div = document.createElement("div");
+        div.className = "search-result-item";
+        const name = item.name || item.display_name.split(",")[0];
+        div.innerHTML = `<strong>${escapeHtml(name)}</strong><div class="small muted">${escapeHtml(item.display_name)}</div>`;
+        div.onclick = () => {
+          $("mSpotTitle").value = name;
+          $("mSpotAddress").value = item.display_name;
+          $("mSpotLat").value = Number(item.lat).toFixed(6);
+          $("mSpotLng").value = Number(item.lon).toFixed(6);
+          resEl.classList.add("hidden");
+        };
+        resEl.appendChild(div);
+      }
+    } catch (_) {
+      resEl.innerHTML = `<div class="search-result-item muted">검색 실패</div>`;
+    }
+  };
+
+  $("parseGmapsBtn").onclick = () => {
+    const raw = $("mSpotGmapsLink").value.trim();
+    const m = raw.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/) ||
+      raw.match(/[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/) ||
+      raw.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    if (m) {
+      $("mSpotLat").value = m[1];
+      $("mSpotLng").value = m[2];
+      toast("구글맵 링크에서 좌표를 추출했습니다.");
+    } else {
+      toast("좌표를 찾지 못했습니다. 전체 URL을 붙여넣어 주세요.");
+    }
+  };
+
+  $("addChecklistBtn").onclick = async () => {
+    const trip = currentTrip();
+    const title = $("newChecklistInput").value.trim();
+    if (!trip || !title) return;
+    trip.checklist = [...(trip.checklist || []), { id: uuid(), title, category: "일반", isChecked: false }];
+    $("newChecklistInput").value = "";
+    await saveTripAndSync(trip);
+  };
+
+  $("addDefaultChecklistBtn").onclick = async () => {
+    const trip = currentTrip();
+    if (!trip) return;
+    const defaults = ["신분증 / 운전면허증", "보조배터리 & 충전 케이블", "선크림 & 선글라스", "상비약 & 밴드", "숙소 예약 확인증"];
+    const existing = new Set((trip.checklist || []).map((c) => c.title));
+    for (const d of defaults) {
+      if (!existing.has(d)) trip.checklist.push({ id: uuid(), title: d, category: "필수", isChecked: false });
+    }
+    await saveTripAndSync(trip);
+  };
+
+  $("applyQuickCodeBtn").onclick = () => {
+    const parsed = decodeSetupCode($("cfgQuickCode").value);
+    if (!parsed) return toast("유효한 연결 코드가 아닙니다.");
+    $("cfgRepo").value = parsed.repo;
+    $("cfgBranch").value = parsed.branch;
+    $("cfgToken").value = parsed.token;
+    $("cfgStatus").textContent = "연결 코드가 입력되었습니다. [저장 및 동기화]를 눌러주세요.";
+  };
+
+  $("testConnBtn").onclick = async () => {
+    const repo = $("cfgRepo").value.trim();
+    const tok = $("cfgToken").value.trim();
+    if (!repo || !tok) return toast("저장소와 토큰을 입력해 주세요.");
+    try {
+      const r = await fetch(`https://api.github.com/repos/${repo}`, {
+        headers: { Authorization: `Bearer ${tok}`, Accept: "application/vnd.github+json" },
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const info = await r.json();
+      $("cfgStatus").textContent = `연결 성공! (${info.full_name} · ${info.private ? "비공개" : "공개"})`;
+    } catch (e) {
+      $("cfgStatus").textContent = `연결 실패: ${e.message}`;
+    }
+  };
+
+  $("createRepoBtn").onclick = async () => {
+    const repoName = ($("cfgRepo").value.trim() || DEFAULT_REPO).split("/").pop();
+    const tok = $("cfgToken").value.trim();
+    if (!tok) return toast("먼저 GitHub 토큰을 입력해 주세요.");
+    try {
+      const r = await fetch("https://api.github.com/user/repos", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tok}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+        body: JSON.stringify({ name: repoName, description: "PlanLog private trip sync repository", private: true, auto_init: true }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const info = await r.json();
+      $("cfgRepo").value = info.full_name;
+      $("cfgBranch").value = info.default_branch || "main";
+      $("cfgStatus").textContent = `비공개 저장소 생성 완료: ${info.full_name}`;
+    } catch (e) {
+      $("cfgStatus").textContent = `생성 실패: ${e.message}`;
+    }
+  };
+
+  $("saveSettingsBtn").onclick = () => {
+    saveSettings({
+      repo: $("cfgRepo").value.trim() || DEFAULT_REPO,
+      branch: $("cfgBranch").value.trim() || DEFAULT_BRANCH,
+      deviceName: $("cfgDeviceName").value.trim() || "내 PC",
+      token: $("cfgToken").value.trim(),
+    });
+    $("settingsModal").classList.add("hidden");
+    syncNow();
+  };
+
+  $("copyBookmarkUrlBtn").onclick = () => {
+    navigator.clipboard?.writeText($("bookmarkUrlOutput").value);
+    toast("원클릭 북마크 URL을 복사했습니다.");
+  };
+  $("copySetupCodeBtn").onclick = () => {
+    navigator.clipboard?.writeText($("setupCodeOutput").value);
+    toast("폰 연결 코드를 복사했습니다.");
+  };
+
+  // 자동 동기화 (30초 + 포커스 복귀)
+  setInterval(() => {
+    if ($("autoSyncCheckbox").checked && !document.hidden) syncNow();
+  }, 30000);
+  window.addEventListener("focus", () => {
+    if ($("autoSyncCheckbox").checked) syncNow();
+  });
+
+  renderAll();
+  syncNow();
+})();

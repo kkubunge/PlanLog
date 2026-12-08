@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PlanLog PC — 데일리 여행 일정 &amp; 지도 연동</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 상단 헤더 -->
+    <header class="topbar no-print">
+      <div class="brand">
+        <span class="brand-logo">✈️</span>
+        <div>
+          <div class="brand-title">PlanLog PC</div>
+          <div class="brand-sub" id="syncStatusText">연결 대기 중</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="toggle-chip" title="30초마다 자동 동기화">
+          <input type="checkbox" id="autoSyncCheckbox" checked />
+          <span>자동 동기화</span>
+        </label>
+        <button class="btn btn-primary" id="syncBtn">🔄 지금 동기화</button>
+        <button class="btn" id="newTripBtn">＋ 새 여행</button>
+        <button class="btn" id="phoneConnectBtn">📱 폰 연결 / 북마크</button>
+        <button class="btn" id="settingsBtn">⚙️ 연결 설정</button>
+        <button class="btn btn-icon" id="themeBtn" title="라이트/다크 전환">🌙</button>
+      </div>
+    </header>
+
+    <!-- 3단 메인 레이아웃 -->
+    <main class="workspace">
+      <!-- 좌측: 여행 목록 -->
+      <aside class="sidebar no-print">
+        <div class="sidebar-head">
+          <input type="search" id="tripSearchInput" class="input" placeholder="여행 제목·목적지 검색..." />
+        </div>
+        <div id="emptyNotice" class="empty-notice hidden">
+          <p><strong>GitHub 비공개 저장소 연결이 필요합니다.</strong></p>
+          <p class="muted"><code>kkubunge/PlanLog-Data</code>와 토큰을 연결하면 폰과 실시간으로 여행 일정이 공유됩니다.</p>
+          <button class="btn btn-primary" id="openSettingsFromNotice">연결 설정 열기</button>
+        </div>
+        <div id="tripList" class="trip-list"></div>
+      </aside>
+
+      <!-- 중앙: 데일리 타임라인 / 경비·준비물 -->
+      <section class="timeline-pane">
+        <div id="noTripSelected" class="empty-center">
+          <p>좌측에서 여행을 선택하거나 <strong>＋ 새 여행</strong>을 만들어 보세요.</p>
+        </div>
+
+        <div id="tripDetailContainer" class="hidden">
+          <div class="trip-banner" id="tripBanner">
+            <div class="trip-banner-top">
+              <div>
+                <h1 id="tripTitleHeading">여행 제목</h1>
+                <div class="trip-meta-line" id="tripMetaLine">목적지 · 기간 · 인원</div>
+              </div>
+              <div class="trip-banner-btns no-print">
+                <button class="btn btn-light" id="editTripBtn">✏️ 수정</button>
+                <button class="btn btn-light" id="printPdfBtn">🖨️ PDF / 인쇄</button>
+                <button class="btn btn-danger-light" id="deleteTripBtn">🗑️</button>
+              </div>
+            </div>
+            <div class="trip-notes-box hidden" id="tripNotesBox"></div>
+          </div>
+
+          <!-- 일차 탭 & 서브 뷰 탭 -->
+          <div class="controls-bar no-print">
+            <div class="day-tabs" id="dayTabs"></div>
+            <div class="view-tabs">
+              <button class="view-tab active" data-view="timeline">일정</button>
+              <button class="view-tab" data-view="budget">경비·준비물</button>
+            </div>
+          </div>
+
+          <!-- 일정 타임라인 뷰 -->
+          <div id="timelineView">
+            <div class="timeline-toolbar no-print">
+              <button class="btn btn-primary" id="addSpotBtn">＋ 장소 추가</button>
+              <button class="btn" id="openDayGoogleRouteBtn">🗺️ 구글맵 일차 전체 경로</button>
+            </div>
+            <div id="spotTimelineList" class="spot-timeline-list"></div>
+          </div>
+
+          <!-- 경비·준비물 뷰 -->
+          <div id="budgetView" class="hidden">
+            <div class="card">
+              <h3>예상 경비 요약</h3>
+              <div id="budgetSummaryContent" class="budget-summary"></div>
+            </div>
+            <div class="card">
+              <div class="card-head-row">
+                <h3>준비물 체크리스트</h3>
+                <button class="btn" id="addDefaultChecklistBtn">기본 추천 추가</button>
+              </div>
+              <div class="checklist-add-row no-print">
+                <input type="text" id="newChecklistInput" class="input" placeholder="준비물 입력 (예: 멀티어댑터)" />
+                <button class="btn btn-primary" id="addChecklistBtn">추가</button>
+              </div>
+              <div id="checklistItems" class="checklist-items"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 우측: 인터랙티브 지도 -->
+      <aside class="map-pane no-print">
+        <div class="map-header">
+          <span id="mapTitle">동선 지도</span>
+          <span class="muted small" id="mapPickHint">장소 추가 시 지도를 클릭해 좌표를 지정할 수 있어요</span>
+        </div>
+        <div id="mapContainer" class="map-container"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- 여행 생성/수정 모달 -->
+  <div id="tripModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="tripModalTitle">새 여행 만들기</h3>
+        <button class="btn btn-icon" data-close="tripModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field"><span>여행 제목 *</span><input id="mTripTitle" class="input" placeholder="예: 부산 2박 3일 먹방" /></label>
+        <label class="field"><span>목적지 *</span><input id="mTripDest" class="input" placeholder="예: 부산" /></label>
+        <div class="grid-3">
+          <label class="field"><span>출발일</span><input id="mTripStart" type="date" class="input" /></label>
+          <label class="field"><span>일수</span><input id="mTripDays" type="number" min="1" max="30" value="3" class="input" /></label>
+          <label class="field"><span>인원</span><input id="mTripTravelers" type="number" min="1" max="30" value="2" class="input" /></label>
+        </div>
+        <div class="grid-2">
+          <label class="field"><span>목표 예산 (원)</span><input id="mTripBudget" type="number" min="0" value="0" class="input" /></label>
+          <label class="field"><span>커버 컬러</span>
+            <select id="mTripColor" class="input">
+              <option value="0">오션 블루</option>
+              <option value="1">선셋 코랄</option>
+              <option value="2">에메랄드 민트</option>
+              <option value="3">인디고</option>
+              <option value="4">앰버 골드</option>
+            </select>
+          </label>
+        </div>
+        <label class="field"><span>메모</span><textarea id="mTripNotes" class="input" rows="2"></textarea></label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-close="tripModal">취소</button>
+        <button class="btn btn-primary" id="saveTripModalBtn">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 장소 추가/수정 모달 -->
+  <div id="spotModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="spotModalTitle">장소 추가</h3>
+        <button class="btn btn-icon" data-close="spotModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="search-row">
+          <input id="mSpotSearch" class="input" placeholder="장소 검색 (예: 해운대 해수욕장, 도쿄타워)" />
+          <button class="btn" id="searchSpotBtn">검색</button>
+        </div>
+        <div id="spotSearchResults" class="search-results hidden"></div>
+
+        <div class="search-row">
+          <input id="mSpotGmapsLink" class="input" placeholder="구글맵 링크 붙여넣기 (좌표 자동 추출)" />
+          <button class="btn" id="parseGmapsBtn">추출</button>
+        </div>
+
+        <div class="grid-3">
+          <label class="field"><span>일차 (Day)</span><input id="mSpotDay" type="number" min="1" max="30" value="1" class="input" /></label>
+          <label class="field"><span>시작 시간</span><input id="mSpotTime" type="time" value="10:00" class="input" /></label>
+          <label class="field"><span>체류(분)</span><input id="mSpotDuration" type="number" min="10" step="10" value="60" class="input" /></label>
+        </div>
+        <div class="grid-2">
+          <label class="field"><span>장소명 *</span><input id="mSpotTitle" class="input" /></label>
+          <label class="field"><span>카테고리</span>
+            <select id="mSpotCategory" class="input">
+              <option value="SIGHTSEEING">관광지</option>
+              <option value="FOOD">맛집</option>
+              <option value="CAFE">카페</option>
+              <option value="HOTEL">숙소</option>
+              <option value="SHOPPING">쇼핑</option>
+              <option value="TRANSPORT">교통/이동</option>
+              <option value="ACTIVITY">액티비티</option>
+              <option value="ETC">기타</option>
+            </select>
+          </label>
+        </div>
+        <label class="field"><span>주소</span><input id="mSpotAddress" class="input" /></label>
+        <div class="grid-3">
+          <label class="field"><span>위도</span><input id="mSpotLat" type="number" step="any" class="input" /></label>
+          <label class="field"><span>경도</span><input id="mSpotLng" type="number" step="any" class="input" /></label>
+          <label class="field"><span>예상 경비(원)</span><input id="mSpotCost" type="number" min="0" value="0" class="input" /></label>
+        </div>
+        <label class="field"><span>메모</span><textarea id="mSpotMemo" class="input" rows="2"></textarea></label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-close="spotModal">취소</button>
+        <button class="btn btn-primary" id="saveSpotModalBtn">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 연결 설정 모달 -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>GitHub 비공개 저장소 연결 설정</h3>
+        <button class="btn btn-icon" data-close="settingsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="search-row">
+          <input id="cfgQuickCode" class="input" placeholder="빠른 연결 코드 붙여넣기 (planlog://setup?data=...)" />
+          <button class="btn" id="applyQuickCodeBtn">적용</button>
+        </div>
+        <label class="field"><span>데이터 저장소 (owner/repo)</span><input id="cfgRepo" class="input" placeholder="kkubunge/PlanLog-Data" /></label>
+        <div class="grid-2">
+          <label class="field"><span>브랜치</span><input id="cfgBranch" class="input" value="main" /></label>
+          <label class="field"><span>PC 기기 이름</span><input id="cfgDeviceName" class="input" value="내 PC" /></label>
+        </div>
+        <label class="field"><span>GitHub Personal Access Token</span><input id="cfgToken" type="password" class="input" placeholder="ghp_..." /></label>
+        <div id="cfgStatus" class="small muted"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="createRepoBtn">비공개 저장소 생성</button>
+        <button class="btn" id="testConnBtn">연결 테스트</button>
+        <button class="btn btn-primary" id="saveSettingsBtn">저장 및 동기화</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 폰 연결 / 북마크 모달 -->
+  <div id="phoneModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>폰 빠른 연결 &amp; 원클릭 북마크</h3>
+        <button class="btn btn-icon" data-close="phoneModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="small muted">이 URL을 PC 브라우저 즐겨찾기에 저장하면 어느 PC에서나 한 번에 자동 로그인됩니다.</p>
+        <div class="search-row">
+          <input id="bookmarkUrlOutput" class="input" readonly />
+          <button class="btn" id="copyBookmarkUrlBtn">복사</button>
+        </div>
+        <hr />
+        <p class="small muted">아래 코드를 복사해 Android PlanLog 앱의 <strong>설정 → 코드 붙여넣기</strong>를 누르거나 링크를 열면 즉시 연결됩니다.</p>
+        <div class="search-row">
+          <input id="setupCodeOutput" class="input" readonly />
+          <button class="btn" id="copySetupCodeBtn">복사</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-primary" data-close="phoneModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="local-config.js" onerror="window.PLANLOG_LOCAL_CONFIG=null"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -36,6 +36,9 @@ android {
         buildConfigField("String", "BUILD_ID", "\"${escapeBuildConfigString(buildId)}\"")
         buildConfigField("String", "GITHUB_REPO", "\"kkubunge/PlanLog\"")
         buildConfigField("String", "APK_ASSET_NAME", "\"PlanLog-debug.apk\"")
+        buildConfigField("String", "DEFAULT_DATA_REPO", "\"kkubunge/PlanLog-Data\"")
+        buildConfigField("String", "DEFAULT_DATA_BRANCH", "\"main\"")
+        buildConfigField("String", "WEB_APP_URL", "\"https://kkubunge.github.io/PlanLog/\"")
         buildConfigField("String", "DEFAULT_TOUR_API_KEY", "\"$envTourApiKey\"")
         buildConfigField("String", "DEFAULT_GEMINI_API_KEY", "\"$envGeminiApiKey\"")
     }

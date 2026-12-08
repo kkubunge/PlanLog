@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kkubunge.planlog.model.SyncStatus
 import com.kkubunge.planlog.model.TripPlan
 import com.kkubunge.planlog.ui.components.UpdateBannerCard
 import com.kkubunge.planlog.ui.theme.TripCoverColors
@@ -86,11 +88,14 @@ import java.util.Calendar
 @Composable
 fun TripsScreen(
     trips: List<TripPlan>,
+    syncStatus: SyncStatus,
+    lastSyncedAt: Long,
     updateState: UpdateUiState,
     skippedVersionCode: Int,
     isGeneratingAi: Boolean,
     aiErrorMessage: String?,
     onOpenTrip: (String) -> Unit,
+    onSyncNow: () -> Unit,
     onCreateTrip: (
         title: String,
         destination: String,
@@ -154,6 +159,23 @@ fun TripsScreen(
                     }
                 },
                 actions = {
+                    val isSyncing = syncStatus is SyncStatus.Syncing
+                    IconButton(
+                        enabled = !isSyncing,
+                        onClick = {
+                            if (syncStatus is SyncStatus.NeedsConfig) {
+                                onOpenSettings()
+                            } else {
+                                onSyncNow()
+                            }
+                        },
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.Sync, contentDescription = "PC 동기화")
+                        }
+                    }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "설정")
                     }
@@ -198,6 +220,15 @@ fun TripsScreen(
                     isGeneratingAi = isGeneratingAi,
                     onOpenAiGenerator = { showAiDialog = true },
                     onCreateTrip = { showCreateDialog = true },
+                )
+            }
+
+            item {
+                SyncStatusBanner(
+                    syncStatus = syncStatus,
+                    lastSyncedAt = lastSyncedAt,
+                    onSyncNow = onSyncNow,
+                    onOpenSettings = onOpenSettings,
                 )
             }
 
@@ -305,6 +336,85 @@ fun TripsScreen(
                 onGenerateAiTrip(dest, date, days, travelers, themes, extra)
             },
         )
+    }
+}
+
+@Composable
+private fun SyncStatusBanner(
+    syncStatus: SyncStatus,
+    lastSyncedAt: Long,
+    onSyncNow: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val isSyncing = syncStatus is SyncStatus.Syncing
+    val label = when (syncStatus) {
+        is SyncStatus.NeedsConfig -> "PC와 실시간 연동하기 · 눌러서 GitHub 연결"
+        is SyncStatus.Syncing -> syncStatus.message
+        is SyncStatus.Error -> "동기화 오류: ${syncStatus.message}"
+        is SyncStatus.Success -> {
+            val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA)
+                .format(java.util.Date(syncStatus.syncedAtMillis))
+            "PC 연동됨 · 최근 동기화 $timeStr (${syncStatus.tripCount}건)"
+        }
+        is SyncStatus.Idle -> {
+            if (lastSyncedAt > 0L) {
+                val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA)
+                    .format(java.util.Date(lastSyncedAt))
+                "PC 연동됨 · 최근 동기화 $timeStr"
+            } else {
+                "PC 연동 준비됨 · 눌러서 동기화"
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = when (syncStatus) {
+            is SyncStatus.Error -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+            is SyncStatus.NeedsConfig -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (syncStatus is SyncStatus.NeedsConfig) onOpenSettings() else onSyncNow()
+            },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Sync,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = if (syncStatus is SyncStatus.NeedsConfig) "연결" else "동기화",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 

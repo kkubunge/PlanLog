@@ -13,6 +13,9 @@
   - 한국관광공사 Open API(`KorService2`) + OpenStreetMap Nominatim + 기기 `Geocoder` 통합 검색을 지원합니다.
   - Gemini AI로 목적지·일수·테마를 입력하면 일차별 동선과 준비물 체크리스트를 자동으로 생성할 수 있습니다.
 - **원터치 인앱 업데이터**: GitHub Releases(`latest`)와 연동되어 새 빌드가 배포되면 기존 여행 데이터를 유지한 채 앱 내에서 바로 APK를 내려받아 덮어쓰기 업데이트할 수 있습니다.
+- **PC ↔ 폰 실시간 연동**:
+  - **GitHub 비공개 저장소(`kkubunge/PlanLog-Data`)**를 동기화 저장소로 사용하여 `trips/{tripId}.json` 단위로 폰(Android)과 PC 웹(`https://kkubunge.github.io/PlanLog/`) 간 일정을 양방향 동기화합니다.
+  - `planlog://setup?data=...` 빠른 연결 코드 및 PC 웹 원클릭 북마크를 지원합니다.
 
 ## 자동 빌드 및 APK 다운로드
 
