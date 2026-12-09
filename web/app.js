@@ -88,7 +88,10 @@
   let editingBookmarkId = null;
   let editingSpotMemoImages = [];
   let bookmarkPickMode = false;
+  let selectedBmGroup = "__ALL__";
+  let selectedBmCategory = "ALL";
   let isPickingSpotLocation = false;
+  let isPrintingWithMaps = false;
   let isSyncing = false;
   let mapInstance = null;
   let mapLayerGroup = null;
@@ -792,19 +795,25 @@
     const listEl = $("spotTimelineList");
     listEl.innerHTML = "";
 
-    const daysToShow = selectedDay === 0
+    const showAllDays = selectedDay === 0 || isPrintingWithMaps;
+    const daysToShow = showAllDays
       ? Array.from({ length: trip.dayCount || 1 }, (_, i) => i + 1)
       : [selectedDay];
 
     let totalRendered = 0;
     for (const day of daysToShow) {
       const daySpots = spotsForDay(trip, day);
-      if (selectedDay === 0) {
+      if (showAllDays) {
         const hdr = document.createElement("div");
         hdr.className = "day-section-head";
         hdr.style.color = dayColor(day);
-        hdr.innerHTML = `<span>${formatDayLabel(trip.startDate, day)}</span>`;
+        hdr.innerHTML = `<span>${formatDayLabel(trip.startDate, day)} (${daySpots.length}곳)</span>`;
         listEl.appendChild(hdr);
+      }
+
+      if (isPrintingWithMaps) {
+        const printMapEl = buildPrintDayMapElement(day, daySpots, dayColor(day));
+        if (printMapEl) listEl.appendChild(printMapEl);
       }
 
       daySpots.forEach((spot, idx) => {
@@ -856,10 +865,12 @@
         };
         card.querySelector('[data-act="gmaps"]').onclick = () => openSpotGoogleMaps(spot);
         card.querySelector('[data-act="bm"]').onclick = async () => {
+          const groupTag = (trip.destination || "").trim();
           await upsertBookmarkItem({
             id: uuid(),
             name: spot.title,
             category: spot.category || "SIGHTSEEING",
+            groupName: groupTag,
             address: spot.address || "",
             latitude: hasCoords(spot) ? spot.latitude : null,
             longitude: hasCoords(spot) ? spot.longitude : null,
@@ -868,7 +879,7 @@
             googleMapsUrl: spot.googleMapsUrl || "",
             createdAtMs: Date.now(),
           });
-          toast(`'${spot.title}' 북마크 저장 완료`);
+          toast(groupTag ? `'${spot.title}' 북마크 저장 완료 (${groupTag})` : `'${spot.title}' 북마크 저장 완료`);
         };
         card.querySelector('[data-act="up"]').onclick = () => moveSpot(trip, spot, -1);
         card.querySelector('[data-act="down"]').onclick = () => moveSpot(trip, spot, 1);
@@ -914,6 +925,198 @@
     if (totalRendered === 0) {
       listEl.innerHTML = `<div class="card muted">등록된 장소가 없습니다. <strong>＋ 장소 추가</strong>를 눌러 일정을 채워보세요.</div>`;
     }
+  }
+
+  // PDF/인쇄용 일차별 정적 동선 지도 (Web Mercator 타일 <img> + SVG 경로/번호 핀, CORS 안전)
+  const PRINT_MAP_W = 720;
+  const PRINT_MAP_H = 220;
+  const PRINT_TILE_SIZE = 256;
+
+  function latLngToWorldPixel(lat, lng, zoom) {
+    const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+    const scale = PRINT_TILE_SIZE * Math.pow(2, zoom);
+    const x = ((lng + 180) / 360) * scale;
+    const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+    const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+    return { x, y };
+  }
+
+  function computePrintMapViewport(coords, widthPx = PRINT_MAP_W, heightPx = PRINT_MAP_H, paddingPx = 40) {
+    if (!coords.length) return null;
+    if (coords.length === 1) {
+      const p = latLngToWorldPixel(coords[0].lat, coords[0].lng, 14);
+      return { zoom: 14, centerX: p.x, centerY: p.y, widthPx, heightPx };
+    }
+    const usableW = Math.max(64, widthPx - paddingPx * 2);
+    const usableH = Math.max(64, heightPx - paddingPx * 2);
+    for (let z = 16; z >= 2; z--) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const c of coords) {
+        const p = latLngToWorldPixel(c.lat, c.lng, z);
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const spanX = maxX - minX;
+      const spanY = maxY - minY;
+      if ((spanX <= usableW && spanY <= usableH) || z === 2) {
+        if (spanX < 1 && spanY < 1) {
+          const p = latLngToWorldPixel(coords[0].lat, coords[0].lng, 14);
+          return { zoom: 14, centerX: p.x, centerY: p.y, widthPx, heightPx };
+        }
+        return { zoom: z, centerX: (minX + maxX) / 2, centerY: (minY + maxY) / 2, widthPx, heightPx };
+      }
+    }
+    return null;
+  }
+
+  function buildPrintDayMapElement(day, daySpots, color) {
+    const indexed = [];
+    daySpots.forEach((spot, idx) => {
+      if (hasCoords(spot)) {
+        indexed.push({ seq: idx + 1, lat: spot.latitude, lng: spot.longitude, title: spot.title || "" });
+      }
+    });
+    if (!indexed.length) return null;
+
+    const vp = computePrintMapViewport(indexed, PRINT_MAP_W, PRINT_MAP_H, 40);
+    if (!vp) return null;
+
+    const wrap = document.createElement("div");
+    wrap.className = "print-day-map";
+
+    const leftWorld = vp.centerX - vp.widthPx / 2;
+    const topWorld = vp.centerY - vp.heightPx / 2;
+    const rightWorld = vp.centerX + vp.widthPx / 2;
+    const bottomWorld = vp.centerY + vp.heightPx / 2;
+    const tileCount = 1 << vp.zoom;
+    const minTileX = Math.floor(leftWorld / PRINT_TILE_SIZE);
+    const maxTileX = Math.floor(rightWorld / PRINT_TILE_SIZE);
+    const minTileY = Math.max(0, Math.floor(topWorld / PRINT_TILE_SIZE));
+    const maxTileY = Math.min(tileCount - 1, Math.floor(bottomWorld / PRINT_TILE_SIZE));
+
+    for (let ty = minTileY; ty <= maxTileY; ty++) {
+      for (let tx = minTileX; tx <= maxTileX; tx++) {
+        const wrappedX = ((tx % tileCount) + tileCount) % tileCount;
+        const img = document.createElement("img");
+        img.className = "print-day-map-tile";
+        img.alt = "";
+        img.decoding = "sync";
+        img.src = `https://mt1.google.com/vt/lyrs=m&hl=ko&scale=2&x=${wrappedX}&y=${ty}&z=${vp.zoom}`;
+        img.onerror = function () {
+          if (!this.dataset.osmFallback) {
+            this.dataset.osmFallback = "1";
+            this.src = `https://tile.openstreetmap.org/${vp.zoom}/${wrappedX}/${ty}.png`;
+          } else {
+            this.style.display = "none";
+          }
+        };
+        const destLeft = tx * PRINT_TILE_SIZE - leftWorld;
+        const destTop = ty * PRINT_TILE_SIZE - topWorld;
+        img.style.left = `${(destLeft / vp.widthPx) * 100}%`;
+        img.style.top = `${(destTop / vp.heightPx) * 100}%`;
+        img.style.width = `${(PRINT_TILE_SIZE / vp.widthPx) * 100}%`;
+        img.style.height = `${(PRINT_TILE_SIZE / vp.heightPx) * 100}%`;
+        wrap.appendChild(img);
+      }
+    }
+
+    const pts = indexed.map((item) => {
+      const w = latLngToWorldPixel(item.lat, item.lng, vp.zoom);
+      return {
+        seq: item.seq,
+        x: Math.max(16, Math.min(vp.widthPx - 16, w.x - leftWorld)),
+        y: Math.max(16, Math.min(vp.heightPx - 16, w.y - topWorld)),
+      };
+    });
+
+    const svgParts = [];
+    if (pts.length >= 2) {
+      const pointStr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      svgParts.push(`<polyline points="${pointStr}" fill="none" stroke="rgba(255,255,255,0.9)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />`);
+      svgParts.push(`<polyline points="${pointStr}" fill="none" stroke="${escapeHtml(color)}" stroke-width="3.8" stroke-dasharray="10,7" stroke-linecap="round" stroke-linejoin="round" />`);
+    }
+    for (const p of pts) {
+      const label = String(p.seq);
+      const fontSize = label.length >= 3 ? 9 : 11;
+      svgParts.push(
+        `<g>` +
+        `<circle cx="${p.x.toFixed(1)}" cy="${(p.y + 1.8).toFixed(1)}" r="12" fill="rgba(0,0,0,0.28)" />` +
+        `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="11.5" fill="#ffffff" />` +
+        `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="9.2" fill="${escapeHtml(color)}" />` +
+        `<text x="${p.x.toFixed(1)}" y="${(p.y + 3.8).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-size="${fontSize}" font-weight="700" font-family="sans-serif">${escapeHtml(label)}</text>` +
+        `</g>`
+      );
+    }
+
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "print-day-map-svg");
+    svg.setAttribute("viewBox", `0 0 ${vp.widthPx} ${vp.heightPx}`);
+    svg.innerHTML = svgParts.join("");
+    wrap.appendChild(svg);
+
+    const pill = document.createElement("div");
+    pill.className = "print-day-map-pill";
+    pill.innerHTML = `<span class="print-day-map-dot" style="background:${escapeHtml(color)}"></span><span>Day ${day} 동선 (${indexed.length}곳)</span>`;
+    wrap.appendChild(pill);
+
+    return wrap;
+  }
+
+  function waitForPrintMapImages(maxWaitMs = 3500) {
+    const imgs = Array.from(document.querySelectorAll(".print-day-map img"));
+    if (!imgs.length) return Promise.resolve();
+    const waitAll = Promise.all(
+      imgs.map((img) => {
+        if (img.complete) return Promise.resolve();
+        return new Promise((resolve) => {
+          const done = () => resolve();
+          img.addEventListener("load", done, { once: true });
+          img.addEventListener("error", done, { once: true });
+        });
+      })
+    );
+    return Promise.race([waitAll, new Promise((resolve) => setTimeout(resolve, maxWaitMs))]);
+  }
+
+  async function printTripWithDayMaps() {
+    const trip = currentTrip();
+    if (!trip) return toast("인쇄할 여행을 먼저 선택해 주세요.");
+    const prevSelectedDay = selectedDay;
+    const prevActiveView = activeView;
+
+    isPrintingWithMaps = true;
+    selectedDay = 0;
+    activeView = "timeline";
+    renderTripDetail();
+
+    toast("일차별 동선 지도를 준비하는 중...");
+    await waitForPrintMapImages(3500);
+
+    let restored = false;
+    const mql = window.matchMedia ? window.matchMedia("print") : null;
+    const onMediaChange = (e) => {
+      if (!e.matches) cleanup();
+    };
+    const cleanup = () => {
+      if (restored) return;
+      restored = true;
+      if (mql) {
+        if (mql.removeEventListener) mql.removeEventListener("change", onMediaChange);
+        else if (mql.removeListener) mql.removeListener(onMediaChange);
+      }
+      isPrintingWithMaps = false;
+      selectedDay = prevSelectedDay;
+      activeView = prevActiveView;
+      renderTripDetail();
+    };
+    window.addEventListener("afterprint", cleanup, { once: true });
+    if (mql) {
+      if (mql.addEventListener) mql.addEventListener("change", onMediaChange);
+      else if (mql.addListener) mql.addListener(onMediaChange);
+    }
+    window.print();
   }
 
   async function moveSpot(trip, spot, delta) {
@@ -1195,6 +1398,58 @@
     });
   }
 
+  const DEFAULT_BM_GROUP_SUGGESTIONS = ["국내 여행", "해외 여행", "맛집 후보", "카페", "숙소 후보"];
+
+  function getExistingBookmarkGroups() {
+    const set = new Set();
+    for (const b of bookmarks) {
+      const g = (b.groupName || "").trim();
+      if (g) set.add(g);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "ko"));
+  }
+
+  function refreshBookmarkGroupSuggestions() {
+    const dl = $("bmGroupSuggestions");
+    if (!dl) return;
+    const all = Array.from(new Set([...getExistingBookmarkGroups(), ...DEFAULT_BM_GROUP_SUGGESTIONS]));
+    dl.innerHTML = all.map((g) => `<option value="${escapeHtml(g)}"></option>`).join("");
+  }
+
+  function getActiveConcreteBmGroup() {
+    return (selectedBmGroup !== "__ALL__" && selectedBmGroup !== "__UNGROUPED__") ? selectedBmGroup : "";
+  }
+
+  async function renameBookmarkGroup(oldName, newName) {
+    const src = (oldName || "").trim();
+    const dst = (newName || "").trim();
+    if (!src || src === dst) return;
+    const updatedIds = [];
+    bookmarks = bookmarks.map((b) => {
+      if ((b.groupName || "").trim() === src) {
+        updatedIds.push(b.id);
+        return { ...b, groupName: dst };
+      }
+      return b;
+    });
+    if (!updatedIds.length) return;
+    if (selectedBmGroup === src) {
+      selectedBmGroup = dst || "__UNGROUPED__";
+    }
+    syncMeta.bookmarksPendingUpload = true;
+    syncMeta.pendingUpsertBookmarkIds = Array.from(new Set([...syncMeta.pendingUpsertBookmarkIds, ...updatedIds]));
+    persistSyncMeta();
+    persistCachedBookmarks();
+    updateBookmarkModalHeader();
+    renderBookmarkList();
+    toast(dst ? `'${src}' 카테고리를 '${dst}'(으)로 변경했습니다.` : `'${src}' 카테고리를 해제했습니다.`);
+    try {
+      await pushBookmarksToRemote();
+    } catch (err) {
+      toast(`북마크 카테고리 동기화 실패 (다음 동기화 시 재시도): ${err.message}`);
+    }
+  }
+
   function updateBookmarkModalHeader() {
     $("bookmarkModalTitle").textContent = bookmarkPickMode
       ? "북마크에서 장소 불러오기"
@@ -1205,6 +1460,7 @@
     editingBookmarkId = null;
     $("bmDirectName").value = "";
     $("bmDirectCategory").value = "SIGHTSEEING";
+    if ($("bmDirectGroup")) $("bmDirectGroup").value = getActiveConcreteBmGroup();
     $("bmDirectAddress").value = "";
     $("bmDirectMemo").value = "";
     $("bmDirectLat").value = "";
@@ -1219,6 +1475,7 @@
     const normalized = {
       ...item,
       name: cleanName,
+      groupName: (item.groupName || "").trim(),
       address: (item.address || "").trim(),
       memo: (item.memo || "").trim(),
     };
@@ -1275,6 +1532,8 @@
 
   function openBookmarkModal(pickMode = false) {
     bookmarkPickMode = pickMode;
+    selectedBmGroup = "__ALL__";
+    selectedBmCategory = "ALL";
     resetBookmarkForm();
     updateBookmarkModalHeader();
     $("bmSearchInput").value = "";
@@ -1285,18 +1544,98 @@
     $("bookmarkModal").classList.remove("hidden");
   }
 
+  function renderBookmarkFilterBars() {
+    refreshBookmarkGroupSuggestions();
+    const groups = getExistingBookmarkGroups();
+    if (selectedBmGroup !== "__ALL__" && selectedBmGroup !== "__UNGROUPED__" && !groups.includes(selectedBmGroup)) {
+      selectedBmGroup = "__ALL__";
+    }
+
+    const groupBar = $("bmGroupFilterBar");
+    if (groupBar) {
+      groupBar.innerHTML = "";
+      const ungroupedCount = bookmarks.filter((b) => !(b.groupName || "").trim()).length;
+
+      const addGroupChip = (value, label) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "bm-chip" + (selectedBmGroup === value ? " active" : "");
+        btn.textContent = label;
+        btn.onclick = () => {
+          selectedBmGroup = value;
+          if (!editingBookmarkId && $("bmDirectGroup")) {
+            $("bmDirectGroup").value = getActiveConcreteBmGroup();
+          }
+          renderBookmarkList();
+        };
+        groupBar.appendChild(btn);
+      };
+
+      addGroupChip("__ALL__", `전체 (${bookmarks.length})`);
+      for (const g of groups) {
+        const cnt = bookmarks.filter((b) => (b.groupName || "").trim() === g).length;
+        addGroupChip(g, `📁 ${g} (${cnt})`);
+      }
+      if (ungroupedCount > 0 && groups.length > 0) {
+        addGroupChip("__UNGROUPED__", `미분류 (${ungroupedCount})`);
+      }
+
+      if (!bookmarkPickMode && getActiveConcreteBmGroup()) {
+        const activeGroup = getActiveConcreteBmGroup();
+        const renameBtn = document.createElement("button");
+        renameBtn.type = "button";
+        renameBtn.className = "bm-chip-action";
+        renameBtn.textContent = "✏️ 이름 변경";
+        renameBtn.title = "선택한 북마크 카테고리 이름 변경 또는 해제";
+        renameBtn.onclick = () => {
+          const next = prompt(`'${activeGroup}' 카테고리의 새 이름을 입력하세요.\n(빈 값으로 확인하면 카테고리가 해제됩니다)`, activeGroup);
+          if (next === null) return;
+          renameBookmarkGroup(activeGroup, next);
+        };
+        groupBar.appendChild(renameBtn);
+      }
+    }
+
+    const catBar = $("bmCatFilterBar");
+    if (catBar) {
+      catBar.innerHTML = "";
+      const entries = [["ALL", "전체 유형"], ...Object.entries(CATEGORY_LABELS)];
+      for (const [key, label] of entries) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "bm-chip" + (selectedBmCategory === key ? " active" : "");
+        btn.textContent = label;
+        btn.onclick = () => {
+          selectedBmCategory = key;
+          renderBookmarkList();
+        };
+        catBar.appendChild(btn);
+      }
+    }
+  }
+
   function renderBookmarkList() {
+    renderBookmarkFilterBars();
     const q = $("bmSearchInput").value.trim().toLowerCase();
     const el = $("bmListContainer");
     el.innerHTML = "";
-    const filtered = bookmarks.filter((b) =>
-      !q ||
-      (b.name || "").toLowerCase().includes(q) ||
-      (b.address || "").toLowerCase().includes(q) ||
-      (b.memo || "").toLowerCase().includes(q)
-    );
+    const filtered = bookmarks.filter((b) => {
+      const grp = (b.groupName || "").trim();
+      const matchGroup = selectedBmGroup === "__ALL__"
+        ? true
+        : selectedBmGroup === "__UNGROUPED__"
+          ? grp === ""
+          : grp === selectedBmGroup;
+      const matchCat = selectedBmCategory === "ALL" || (b.category || "SIGHTSEEING") === selectedBmCategory;
+      const matchQuery = !q ||
+        (b.name || "").toLowerCase().includes(q) ||
+        grp.toLowerCase().includes(q) ||
+        (b.address || "").toLowerCase().includes(q) ||
+        (b.memo || "").toLowerCase().includes(q);
+      return matchGroup && matchCat && matchQuery;
+    });
     if (!filtered.length) {
-      el.innerHTML = `<div class="search-result-item muted">저장된 장소 북마크가 없습니다.</div>`;
+      el.innerHTML = `<div class="search-result-item muted">조건에 맞는 장소 북마크가 없습니다.</div>`;
       return;
     }
     const activeTrip = currentTrip();
@@ -1307,9 +1646,11 @@
       row.style.justifyContent = "space-between";
       row.style.alignItems = "center";
       row.style.gap = "8px";
+      const grp = (bm.groupName || "").trim();
+      const groupBadge = grp ? `<span class="bm-group-badge">📁 ${escapeHtml(grp)}</span>` : "";
       row.innerHTML = `
         <div style="flex:1;min-width:0;">
-          <strong>${escapeHtml(bm.name)}</strong>
+          <div>${groupBadge}<strong>${escapeHtml(bm.name)}</strong></div>
           <div class="small muted">${escapeHtml(CATEGORY_LABELS[bm.category] || "관광지")}${bm.address ? " · " + escapeHtml(bm.address) : ""}</div>
           ${bm.memo ? `<div class="small muted">${escapeHtml(bm.memo)}</div>` : ""}
         </div>
@@ -1365,6 +1706,7 @@
           editingBookmarkId = bm.id;
           $("bmDirectName").value = bm.name || "";
           $("bmDirectCategory").value = bm.category || "SIGHTSEEING";
+          if ($("bmDirectGroup")) $("bmDirectGroup").value = (bm.groupName || "").trim();
           $("bmDirectAddress").value = bm.address || "";
           $("bmDirectMemo").value = bm.memo || "";
           $("bmDirectLat").value = bm.latitude ?? "";
@@ -1431,7 +1773,7 @@
   $("syncBtn").onclick = syncNow;
   $("newTripBtn").onclick = () => openTripModal(null);
   $("editTripBtn").onclick = () => openTripModal(currentTrip());
-  $("printPdfBtn").onclick = () => window.print();
+  $("printPdfBtn").onclick = printTripWithDayMaps;
   $("openDayGoogleRouteBtn").onclick = openDayRouteGoogleMaps;
   $("addSpotBtn").onclick = () => openSpotModal(null);
   $("bookmarksBtn").onclick = () => openBookmarkModal(false);
@@ -1477,10 +1819,12 @@
         const name = item.name || item.display_name.split(",")[0];
         div.innerHTML = `<strong>+ ${escapeHtml(name)}</strong><div class="small muted">${escapeHtml(item.display_name)}</div>`;
         div.onclick = async () => {
+          const grp = ($("bmDirectGroup")?.value || "").trim() || getActiveConcreteBmGroup();
           await upsertBookmarkItem({
             id: uuid(),
             name,
-            category: "SIGHTSEEING",
+            category: $("bmDirectCategory")?.value || "SIGHTSEEING",
+            groupName: grp,
             address: item.display_name || "",
             latitude: Number.isFinite(Number(item.lat)) ? Number(item.lat) : null,
             longitude: Number.isFinite(Number(item.lon)) ? Number(item.lon) : null,
@@ -1491,7 +1835,7 @@
           });
           $("bmPlaceSearchInput").value = "";
           resEl.classList.add("hidden");
-          toast(`'${name}' 북마크에 저장되었습니다.`);
+          toast(grp ? `'${name}' 북마크에 저장되었습니다. (${grp})` : `'${name}' 북마크에 저장되었습니다.`);
         };
         resEl.appendChild(div);
       }
@@ -1516,6 +1860,7 @@
       id: existing?.id || uuid(),
       name,
       category: $("bmDirectCategory").value || "SIGHTSEEING",
+      groupName: ($("bmDirectGroup")?.value || "").trim(),
       address: $("bmDirectAddress").value.trim(),
       latitude: Number.isFinite(lat) ? lat : null,
       longitude: Number.isFinite(lng) ? lng : null,
@@ -1546,10 +1891,12 @@
     const rawLng = $("mSpotLng").value.trim();
     const lat = rawLat !== "" ? Number(rawLat) : null;
     const lng = rawLng !== "" ? Number(rawLng) : null;
+    const groupTag = (currentTrip()?.destination || "").trim();
     await upsertBookmarkItem({
       id: uuid(),
       name,
       category: $("mSpotCategory").value,
+      groupName: groupTag,
       address: $("mSpotAddress").value.trim(),
       latitude: Number.isFinite(lat) ? lat : null,
       longitude: Number.isFinite(lng) ? lng : null,
@@ -1558,7 +1905,7 @@
       googleMapsUrl: "",
       createdAtMs: Date.now(),
     });
-    toast(`'${name}' 북마크에 따로 저장되었습니다.`);
+    toast(groupTag ? `'${name}' 북마크에 따로 저장되었습니다. (${groupTag})` : `'${name}' 북마크에 따로 저장되었습니다.`);
   };
   $("phoneConnectBtn").onclick = openPhoneModal;
   $("settingsBtn").onclick = openSettingsModal;

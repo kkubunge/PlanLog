@@ -386,6 +386,7 @@ fun TripDetailScreen(
                                             SavedPlaceBookmark(
                                                 name = spot.title,
                                                 category = spot.category,
+                                                groupName = trip.destination.trim(),
                                                 address = spot.address,
                                                 latitude = spot.latitude,
                                                 longitude = spot.longitude,
@@ -394,7 +395,7 @@ fun TripDetailScreen(
                                                 googleMapsUrl = spot.googleMapsUrl,
                                             ),
                                         )
-                                        Toast.makeText(context, "'${spot.title}' 북마크 저장됨", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "'${spot.title}' 북마크 저장됨 (${trip.destination.ifBlank { "미분류" }})", Toast.LENGTH_SHORT).show()
                                     },
                                     onPreviewPhoto = { previewPhotoDataUrl = it },
                                 )
@@ -490,6 +491,7 @@ fun TripDetailScreen(
             defaultTravelMode = defaultTravelMode,
             placeSearchClient = placeSearchClient,
             bookmarks = bookmarks,
+            defaultBookmarkGroup = trip.destination.trim(),
             onSaveBookmark = onSaveBookmark,
             onDeleteBookmark = onDeleteBookmark,
             onDismiss = {

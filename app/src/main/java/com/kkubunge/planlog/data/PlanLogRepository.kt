@@ -356,6 +356,7 @@ class PlanLogRepository(
         if (cleanName.isEmpty()) return
         val normalized = bookmark.copy(
             name = cleanName,
+            groupName = bookmark.groupName.trim(),
             address = bookmark.address.trim(),
             memo = bookmark.memo.trim(),
         )
@@ -381,6 +382,37 @@ class PlanLogRepository(
             persistSyncMeta()
         }
         scheduleAutoPush()
+    }
+
+    fun renameBookmarkGroup(oldGroupName: String, newGroupName: String) {
+        val oldClean = oldGroupName.trim()
+        val newClean = newGroupName.trim()
+        if (oldClean.isEmpty() || oldClean == newClean) return
+        var changed = false
+        synchronized(stateLock) {
+            val updatedIds = mutableSetOf<String>()
+            val updated = _bookmarks.value.map { bm ->
+                if (bm.groupName.trim() == oldClean) {
+                    changed = true
+                    updatedIds.add(bm.id)
+                    bm.copy(groupName = newClean)
+                } else {
+                    bm
+                }
+            }
+            if (changed) {
+                _bookmarks.value = updated
+                persistSnapshot()
+                _syncMeta.value = _syncMeta.value.copy(
+                    bookmarksPendingUpload = true,
+                    pendingUpsertBookmarkIds = _syncMeta.value.pendingUpsertBookmarkIds + updatedIds,
+                )
+                persistSyncMeta()
+            }
+        }
+        if (changed) {
+            scheduleAutoPush()
+        }
     }
 
     fun deleteBookmark(bookmarkId: String) {

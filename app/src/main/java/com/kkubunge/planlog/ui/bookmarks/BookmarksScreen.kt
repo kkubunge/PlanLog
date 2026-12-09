@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.OpenInNew
@@ -103,26 +104,57 @@ fun BookmarksScreen(
     onBack: () -> Unit,
     onSaveBookmark: (SavedPlaceBookmark) -> Unit,
     onDeleteBookmark: (String) -> Unit,
+    onRenameBookmarkGroup: (oldName: String, newName: String) -> Unit = { _, _ -> },
     onAddBookmarkToTrip: (tripId: String, dayNumber: Int, bookmark: SavedPlaceBookmark) -> Unit,
 ) {
     val context = LocalContext.current
     var filterQuery by remember { mutableStateOf("") }
+    // null = 전체, "" = 미분류, 그 외 = 특정 사용자 북마크 카테고리
+    var selectedGroup by remember { mutableStateOf<String?>(null) }
     var selectedCategory by remember { mutableStateOf<SpotCategory?>(null) }
 
     var showEditor by remember { mutableStateOf(false) }
     var editingBookmark by remember { mutableStateOf<SavedPlaceBookmark?>(null) }
     var deletingBookmark by remember { mutableStateOf<SavedPlaceBookmark?>(null) }
     var addingToTripBookmark by remember { mutableStateOf<SavedPlaceBookmark?>(null) }
+    var showGroupManager by remember { mutableStateOf(false) }
 
-    val filtered = remember(bookmarks, filterQuery, selectedCategory) {
+    val groupCounts = remember(bookmarks) {
+        bookmarks
+            .map { it.groupName.trim() }
+            .filter { it.isNotEmpty() }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedBy { it.key.lowercase() }
+            .map { it.key to it.value }
+    }
+    val existingGroups = remember(groupCounts) { groupCounts.map { it.first } }
+    val uncategorizedCount = remember(bookmarks) { bookmarks.count { it.groupName.trim().isEmpty() } }
+
+    // 선택했던 카테고리가 삭제/이름변경되어 더 이상 없으면 전체로 복귀
+    val effectiveSelectedGroup = when {
+        selectedGroup == null -> null
+        selectedGroup!!.isEmpty() -> if (uncategorizedCount > 0) "" else null
+        selectedGroup in existingGroups -> selectedGroup
+        else -> null
+    }
+
+    val filtered = remember(bookmarks, filterQuery, effectiveSelectedGroup, selectedCategory) {
         val q = filterQuery.trim().lowercase()
         bookmarks.filter { bm ->
+            val matchGroup = when (effectiveSelectedGroup) {
+                null -> true
+                "" -> bm.groupName.trim().isEmpty()
+                else -> bm.groupName.trim() == effectiveSelectedGroup
+            }
             val matchCat = selectedCategory == null || bm.category == selectedCategory
             val matchText = q.isEmpty() ||
                 bm.name.lowercase().contains(q) ||
+                bm.groupName.lowercase().contains(q) ||
                 bm.address.lowercase().contains(q) ||
                 bm.memo.lowercase().contains(q)
-            matchCat && matchText
+            matchGroup && matchCat && matchText
         }
     }
 
@@ -139,6 +171,15 @@ fun BookmarksScreen(
                         text = "장소 북마크 (${bookmarks.size})",
                         fontWeight = FontWeight.ExtraBold,
                     )
+                },
+                actions = {
+                    if (groupCounts.isNotEmpty()) {
+                        TextButton(onClick = { showGroupManager = true }) {
+                            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("카테고리 관리")
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -184,7 +225,7 @@ fun BookmarksScreen(
             OutlinedTextField(
                 value = filterQuery,
                 onValueChange = { filterQuery = it },
-                placeholder = { Text("저장된 장소 이름·주소·메모 검색") },
+                placeholder = { Text("저장된 장소 이름·카테고리·주소·메모 검색") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (filterQuery.isNotEmpty()) {
@@ -199,6 +240,41 @@ fun BookmarksScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp),
             )
 
+            // 사용자 지정 북마크 카테고리(폴더) 필터 바
+            if (groupCounts.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    item {
+                        FilterChip(
+                            selected = effectiveSelectedGroup == null,
+                            onClick = { selectedGroup = null },
+                            leadingIcon = {
+                                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = { Text("전체 (${bookmarks.size})") },
+                        )
+                    }
+                    items(groupCounts, key = { it.first }) { (group, cnt) ->
+                        FilterChip(
+                            selected = effectiveSelectedGroup == group,
+                            onClick = { selectedGroup = if (effectiveSelectedGroup == group) null else group },
+                            label = { Text("$group ($cnt)") },
+                        )
+                    }
+                    if (uncategorizedCount > 0) {
+                        item {
+                            FilterChip(
+                                selected = effectiveSelectedGroup == "",
+                                onClick = { selectedGroup = if (effectiveSelectedGroup == "") null else "" },
+                                label = { Text("미분류 ($uncategorizedCount)") },
+                            )
+                        }
+                    }
+                }
+            }
+
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -207,7 +283,7 @@ fun BookmarksScreen(
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { selectedCategory = null },
-                        label = { Text("전체") },
+                        label = { Text("전체 유형") },
                     )
                 }
                 items(SpotCategory.entries) { cat ->
@@ -306,6 +382,8 @@ fun BookmarksScreen(
     if (showEditor) {
         BookmarkEditorDialog(
             initialBookmark = editingBookmark,
+            existingGroups = existingGroups,
+            defaultGroupName = effectiveSelectedGroup.orEmpty(),
             customTourApiKey = customTourApiKey,
             placeSearchClient = placeSearchClient,
             onDismiss = {
@@ -317,6 +395,14 @@ fun BookmarksScreen(
                 showEditor = false
                 editingBookmark = null
             },
+        )
+    }
+
+    if (showGroupManager) {
+        BookmarkGroupManageDialog(
+            groupCounts = groupCounts,
+            onRename = onRenameBookmarkGroup,
+            onDismiss = { showGroupManager = false },
         )
     }
 
@@ -356,6 +442,120 @@ fun BookmarksScreen(
 }
 
 @Composable
+private fun BookmarkGroupManageDialog(
+    groupCounts: List<Pair<String, Int>>,
+    onRename: (oldName: String, newName: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var renamingTarget by remember { mutableStateOf<String?>(null) }
+    var renameInput by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("북마크 카테고리 관리", fontWeight = FontWeight.Bold) },
+        text = {
+            if (groupCounts.isEmpty()) {
+                Text("등록된 카테고리가 없습니다.", style = MaterialTheme.typography.bodySmall)
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp),
+                ) {
+                    items(groupCounts, key = { it.first }) { (groupName, count) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "$groupName ($count)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row {
+                                    IconButton(
+                                        onClick = {
+                                            renamingTarget = groupName
+                                            renameInput = groupName
+                                        },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "이름 변경", modifier = Modifier.size(17.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { onRename(groupName, "") },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "카테고리 해제",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("닫기") }
+        },
+    )
+
+    renamingTarget?.let { oldName ->
+        AlertDialog(
+            onDismissRequest = { renamingTarget = null },
+            title = { Text("카테고리 이름 변경", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameInput,
+                    onValueChange = { renameInput = it },
+                    label = { Text("새 카테고리 이름") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = renameInput.trim().isNotEmpty(),
+                    onClick = {
+                        onRename(oldName, renameInput.trim())
+                        renamingTarget = null
+                    },
+                ) { Text("변경") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingTarget = null }) { Text("취소") }
+            },
+        )
+    }
+}
+
+@Composable
 private fun BookmarkItemCard(
     bookmark: SavedPlaceBookmark,
     canAddToTrip: Boolean,
@@ -379,17 +579,47 @@ private fun BookmarkItemCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = bookmark.category.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
+                    if (bookmark.groupName.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = bookmark.groupName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    ) {
+                        Text(
+                            text = bookmark.category.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
 
                 if (bookmark.latitude != null && bookmark.longitude != null) {
@@ -481,6 +711,8 @@ private fun BookmarkItemCard(
 @Composable
 private fun BookmarkEditorDialog(
     initialBookmark: SavedPlaceBookmark?,
+    existingGroups: List<String>,
+    defaultGroupName: String = "",
     customTourApiKey: String,
     placeSearchClient: PlaceSearchClient,
     onDismiss: () -> Unit,
@@ -492,6 +724,9 @@ private fun BookmarkEditorDialog(
     val scope = rememberCoroutineScope()
 
     var title by remember(initialBookmark) { mutableStateOf(initialBookmark?.name.orEmpty()) }
+    var groupName by remember(initialBookmark, defaultGroupName) {
+        mutableStateOf(initialBookmark?.groupName ?: defaultGroupName)
+    }
     var category by remember(initialBookmark) { mutableStateOf(initialBookmark?.category ?: SpotCategory.SIGHTSEEING) }
     var address by remember(initialBookmark) { mutableStateOf(initialBookmark?.address.orEmpty()) }
     var latitude by remember(initialBookmark) { mutableStateOf(initialBookmark?.latitude) }
@@ -537,6 +772,7 @@ private fun BookmarkEditorDialog(
                 id = initialBookmark?.id ?: UUID.randomUUID().toString(),
                 name = title.trim(),
                 category = category,
+                groupName = groupName.trim(),
                 address = address.trim(),
                 latitude = latitude,
                 longitude = longitude,
@@ -704,7 +940,41 @@ private fun BookmarkEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Text("카테고리", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { groupName = it },
+                    label = { Text("북마크 카테고리 / 폴더 (선택)") },
+                    placeholder = { Text("예: 제주도, 도쿄, 시즈오카, 꼭 갈 맛집") },
+                    leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                    trailingIcon = {
+                        if (groupName.isNotEmpty()) {
+                            IconButton(onClick = { groupName = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "지우기")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val quickGroups = remember(existingGroups) {
+                    (existingGroups + listOf("가고 싶은 곳", "맛집 리스트", "숙소 후보"))
+                        .distinct()
+                        .take(8)
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    quickGroups.forEach { g ->
+                        FilterChip(
+                            selected = groupName.trim() == g,
+                            onClick = { groupName = if (groupName.trim() == g) "" else g },
+                            label = { Text(g) },
+                        )
+                    }
+                }
+
+                Text("장소 유형", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),

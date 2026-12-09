@@ -112,6 +112,7 @@ fun SpotEditorSheet(
     defaultTravelMode: String = "transit",
     placeSearchClient: PlaceSearchClient,
     bookmarks: List<SavedPlaceBookmark>,
+    defaultBookmarkGroup: String = "",
     onSaveBookmark: (SavedPlaceBookmark) -> Unit,
     onDeleteBookmark: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -579,6 +580,7 @@ fun SpotEditorSheet(
                             SavedPlaceBookmark(
                                 name = title.trim(),
                                 category = category,
+                                groupName = defaultBookmarkGroup.trim(),
                                 address = address.trim(),
                                 latitude = latitude,
                                 longitude = longitude,
@@ -726,11 +728,23 @@ private fun BookmarkPickerDialog(
     onDelete: (String) -> Unit,
 ) {
     var filterQuery by remember { mutableStateOf("") }
+    var selectedGroup by remember { mutableStateOf<String?>(null) }
     var deletingBookmark by remember { mutableStateOf<SavedPlaceBookmark?>(null) }
-    val filtered = remember(bookmarks, filterQuery) {
+
+    val groups = remember(bookmarks) {
+        bookmarks.map { it.groupName.trim() }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
+    }
+    val effectiveGroup = if (selectedGroup != null && selectedGroup in groups) selectedGroup else null
+
+    val filtered = remember(bookmarks, filterQuery, effectiveGroup) {
         val q = filterQuery.trim().lowercase()
-        if (q.isEmpty()) bookmarks else bookmarks.filter {
-            it.name.lowercase().contains(q) || it.address.lowercase().contains(q)
+        bookmarks.filter { bm ->
+            val matchGroup = effectiveGroup == null || bm.groupName.trim() == effectiveGroup
+            val matchQuery = q.isEmpty() ||
+                bm.name.lowercase().contains(q) ||
+                bm.groupName.lowercase().contains(q) ||
+                bm.address.lowercase().contains(q)
+            matchGroup && matchQuery
         }
     }
 
@@ -742,10 +756,28 @@ private fun BookmarkPickerDialog(
                 OutlinedTextField(
                     value = filterQuery,
                     onValueChange = { filterQuery = it },
-                    label = { Text("북마크 검색") },
+                    label = { Text("북마크 검색 (이름·카테고리·주소)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (groups.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            FilterChip(
+                                selected = effectiveGroup == null,
+                                onClick = { selectedGroup = null },
+                                label = { Text("전체") },
+                            )
+                        }
+                        items(groups) { g ->
+                            FilterChip(
+                                selected = effectiveGroup == g,
+                                onClick = { selectedGroup = if (effectiveGroup == g) null else g },
+                                label = { Text(g) },
+                            )
+                        }
+                    }
+                }
                 if (filtered.isEmpty()) {
                     Text(
                         text = "저장된 장소 북마크가 없습니다.",
@@ -775,7 +807,11 @@ private fun BookmarkPickerDialog(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(bm.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                                         Text(
-                                            text = listOf(bm.category.label, bm.address).filter { it.isNotBlank() }.joinToString(" · "),
+                                            text = listOf(
+                                                bm.groupName.trim().takeIf { it.isNotBlank() }?.let { "[$it]" }.orEmpty(),
+                                                bm.category.label,
+                                                bm.address,
+                                            ).filter { it.isNotBlank() }.joinToString(" · "),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,

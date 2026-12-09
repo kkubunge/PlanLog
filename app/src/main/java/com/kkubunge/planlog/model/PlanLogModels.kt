@@ -122,6 +122,7 @@ data class SavedPlaceBookmark(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val category: SpotCategory = SpotCategory.SIGHTSEEING,
+    val groupName: String = "",
     val address: String = "",
     val latitude: Double? = null,
     val longitude: Double? = null,

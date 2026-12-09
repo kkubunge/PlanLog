@@ -314,6 +314,10 @@
             </select>
           </div>
           <div class="search-row">
+            <input id="bmDirectGroup" class="input" list="bmGroupSuggestions" placeholder="북마크 카테고리 / 폴더 (예: 도쿄, 맛집 후보, 선택)" />
+            <datalist id="bmGroupSuggestions"></datalist>
+          </div>
+          <div class="search-row">
             <input id="bmDirectAddress" class="input" placeholder="주소 (선택)" />
             <input id="bmDirectMemo" class="input" placeholder="메모 (선택)" />
           </div>
@@ -324,7 +328,9 @@
             <button class="btn btn-primary" id="bmDirectAddBtn">북마크 저장</button>
           </div>
         </div>
-        <input id="bmSearchInput" class="input" placeholder="저장된 북마크 검색..." />
+        <div id="bmGroupFilterBar" class="bm-filter-bar"></div>
+        <div id="bmCatFilterBar" class="bm-filter-bar"></div>
+        <input id="bmSearchInput" class="input" placeholder="저장된 북마크 검색 (장소명·카테고리·주소·메모)..." />
         <div id="bmListContainer" class="search-results" style="max-height:300px;"></div>
       </div>
       <div class="modal-foot">

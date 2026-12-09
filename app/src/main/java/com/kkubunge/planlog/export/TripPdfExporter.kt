@@ -3,9 +3,11 @@ package com.kkubunge.planlog.export
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -26,6 +28,9 @@ import com.kkubunge.planlog.util.GeoDistanceUtils
 import com.kkubunge.planlog.util.MemoImageCompressor
 import com.kkubunge.planlog.util.TripDateUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -79,15 +84,32 @@ object TripPdfExporter {
             val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val cachePdfFile = File(exportsDir, fileName)
 
+            val dayMaps: Map<Int, Bitmap?> = coroutineScope {
+                (1..trip.dayCount.coerceAtLeast(1)).map { day ->
+                    async(Dispatchers.IO) {
+                        val daySpots = trip.spotsForDay(day)
+                        val bmp = runCatching {
+                            PdfMapRenderer.renderDayRouteBitmap(dayNumber = day, daySpots = daySpots)
+                        }.getOrNull()
+                        day to bmp
+                    }
+                }.awaitAll().toMap()
+            }
+
             val document = PdfDocument()
             val pageCount = try {
-                renderDocument(document, trip, travelMode)
+                renderDocument(document, trip, travelMode, dayMaps)
                 FileOutputStream(cachePdfFile).use { out ->
                     document.writeTo(out)
                 }
                 document.pages.size
             } finally {
                 document.close()
+                dayMaps.values.forEach { bmp ->
+                    if (bmp != null && !bmp.isRecycled) {
+                        bmp.recycle()
+                    }
+                }
             }
 
             val savedLabel = copyToPublicLocation(context, cachePdfFile, fileName)
@@ -185,7 +207,12 @@ object TripPdfExporter {
         return "문서/PlanLog/$fileName"
     }
 
-    private fun renderDocument(document: PdfDocument, trip: TripPlan, travelMode: String) {
+    private fun renderDocument(
+        document: PdfDocument,
+        trip: TripPlan,
+        travelMode: String,
+        dayMaps: Map<Int, Bitmap?> = emptyMap(),
+    ) {
         val coverColorInt = TripCoverColors[trip.coverColorIndex.coerceIn(0, TripCoverColors.lastIndex)].toArgb()
         val writer = PdfPageWriter(document)
         writer.startNewPage()
@@ -251,15 +278,23 @@ object TripPdfExporter {
             writer.y += 6f
         }
 
-        // 2. 일차별 타임라인
+        // 2. 일차별 타임라인 (일차별 동선 지도 포함)
+        val dayMapHeight = 166f
         for (day in 1..trip.dayCount.coerceAtLeast(1)) {
             val daySpots = trip.spotsForDay(day)
             val dayColorInt = TripDateUtils.dayColor(day).toArgb()
             val dayCost = daySpots.sumOf { it.estimatedCostWon }
+            val dayMapBitmap = dayMaps[day]?.takeIf { !it.isRecycled }
 
-            writer.ensureSpace(56f)
+            val requiredHeadSpace = if (dayMapBitmap != null) 30f + dayMapHeight + 12f else 56f
+            writer.ensureSpace(requiredHeadSpace)
             drawDayHeader(writer.canvas, writer.y, trip.startDate, day, dayColorInt, daySpots.size, dayCost)
             writer.y += 30f
+
+            if (dayMapBitmap != null) {
+                drawDayRouteMap(writer.canvas, writer.y, dayMapBitmap, dayMapHeight)
+                writer.y += dayMapHeight + 10f
+            }
 
             if (daySpots.isEmpty()) {
                 val emptyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -384,6 +419,30 @@ object TripPdfExporter {
         if (dayCost > 0L) {
             canvas.drawText(TripDateUtils.formatWon(dayCost), PAGE_WIDTH - MARGIN_X - 10f, y + 15.5f, rightPaint)
         }
+    }
+
+    private fun drawDayRouteMap(
+        canvas: Canvas,
+        y: Float,
+        mapBitmap: Bitmap,
+        mapHeight: Float,
+    ) {
+        val rect = RectF(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + mapHeight)
+        val clipPath = Path().apply {
+            addRoundRect(rect, 8f, 8f, Path.Direction.CW)
+        }
+        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(mapBitmap, null, rect, imgPaint)
+        canvas.restore()
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(203, 213, 225)
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        canvas.drawRoundRect(rect, 8f, 8f, borderPaint)
     }
 
     private fun measureMemoImagesHeight(imageCount: Int): Float {

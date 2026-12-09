@@ -165,4 +165,44 @@ class SyncMergeUtilsTest {
         assertTrue(decoded.pendingUpsertBookmarkIds.isEmpty())
         assertTrue(decoded.bookmarksKnownRemoteIds.isEmpty())
     }
+
+    @Test
+    fun legacyBookmarkJsonWithoutGroupNameDeserializesWithEmptyDefault() {
+        val legacyBookmarkJson = """
+            {
+              "id": "legacy-1",
+              "name": "광장시장",
+              "category": "FOOD",
+              "address": "서울 종로구",
+              "createdAtMs": 1700000000000
+            }
+        """.trimIndent()
+
+        val decoded = json.decodeFromString<SavedPlaceBookmark>(legacyBookmarkJson)
+        assertEquals("legacy-1", decoded.id)
+        assertEquals("광장시장", decoded.name)
+        assertEquals("", decoded.groupName)
+    }
+
+    @Test
+    fun bookmarkGroupNameRoundTripsThroughJsonAndSyncMerge() {
+        val original = bm("b-cat", "이치란 라멘", 2000L).copy(groupName = "도쿄 맛집")
+        val encoded = json.encodeToString(SavedPlaceBookmark.serializer(), original)
+        val decoded = json.decodeFromString<SavedPlaceBookmark>(encoded)
+        assertEquals("도쿄 맛집", decoded.groupName)
+
+        val remoteOld = bm("b-cat", "이치란 라멘", 2000L).copy(groupName = "")
+        val res = SyncMergeUtils.mergeBookmarks(
+            local = listOf(decoded),
+            remote = listOf(remoteOld),
+            remoteSha = "sha-1",
+            lastKnownRemoteSha = "sha-1",
+            knownRemoteIds = setOf("b-cat"),
+            pendingUpsertIds = setOf("b-cat"),
+            pendingDeleteIds = emptySet(),
+            legacyPendingUpload = true,
+        )
+        assertTrue(res.shouldUpload)
+        assertEquals("도쿄 맛집", res.merged.single().groupName)
+    }
 }

@@ -235,6 +235,11 @@ fun PlanLogApp(
                         Toast.makeText(context, "'${bm.name}' 북마크에 저장되었습니다.", Toast.LENGTH_SHORT).show()
                     },
                     onDeleteBookmark = { id -> repository.deleteBookmark(id) },
+                    onRenameBookmarkGroup = { oldName, newName ->
+                        repository.renameBookmarkGroup(oldName, newName)
+                        val msg = if (newName.isBlank()) "'$oldName' 카테고리를 해제했습니다." else "'$oldName' → '$newName' 변경됨"
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    },
                     onAddBookmarkToTrip = { tripId, dayNumber, bm ->
                         repository.upsertSpot(
                             tripId,
@@ -366,9 +371,13 @@ fun PlanLogApp(
         }
 
         parsedSharedPlace?.let { shared ->
+            val existingBookmarkGroups = remember(bookmarks) {
+                bookmarks.map { it.groupName.trim() }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
+            }
             SharedPlaceImportDialog(
                 shared = shared,
                 trips = trips,
+                existingBookmarkGroups = existingBookmarkGroups,
                 onDismiss = { parsedSharedPlace = null },
                 onImport = { targetTripId, dayNum, customTitle ->
                     val spot = TravelSpot(
@@ -379,15 +388,17 @@ fun PlanLogApp(
                         longitude = shared.longitude,
                         googleMapsUrl = shared.sourceUrl,
                         memo = "Google Maps에서 공유됨",
+                        nextTravelMode = settings.defaultTravelMode,
                     )
                     repository.upsertSpot(targetTripId, spot)
                     parsedSharedPlace = null
                     currentScreen = AppScreen.TripDetail(targetTripId)
                 },
-                onSaveToBookmark = { customTitle ->
+                onSaveToBookmark = { customTitle, groupName ->
                     val bm = SavedPlaceBookmark(
                         name = customTitle.ifBlank { shared.title },
                         category = SpotCategory.SIGHTSEEING,
+                        groupName = groupName.trim(),
                         latitude = shared.latitude,
                         longitude = shared.longitude,
                         googleMapsUrl = shared.sourceUrl,
@@ -411,7 +422,7 @@ fun PlanLogApp(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                        Text("A4 여행 일정표 PDF를 만들고 있어요...")
+                        Text("일차별 동선 지도와 함께 A4 일정표 PDF를 만들고 있어요...")
                     }
                 },
                 confirmButton = {},
@@ -482,11 +493,13 @@ fun PlanLogApp(
 private fun SharedPlaceImportDialog(
     shared: ParsedGoogleMapsPlace,
     trips: List<com.kkubunge.planlog.model.TripPlan>,
+    existingBookmarkGroups: List<String>,
     onDismiss: () -> Unit,
     onImport: (tripId: String, dayNumber: Int, title: String) -> Unit,
-    onSaveToBookmark: (title: String) -> Unit,
+    onSaveToBookmark: (title: String, groupName: String) -> Unit,
 ) {
     var title by remember(shared) { mutableStateOf(shared.title) }
+    var bookmarkGroup by remember(shared) { mutableStateOf("") }
     var selectedTripId by remember(trips) { mutableStateOf(trips.firstOrNull()?.id.orEmpty()) }
     val selectedTrip = trips.firstOrNull { it.id == selectedTripId }
     var selectedDay by remember(selectedTripId) { mutableIntStateOf(1) }
@@ -503,6 +516,24 @@ private fun SharedPlaceImportDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(
+                    value = bookmarkGroup,
+                    onValueChange = { bookmarkGroup = it },
+                    label = { Text("북마크 카테고리 (선택, 예: 제주도)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (existingBookmarkGroups.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        existingBookmarkGroups.take(6).forEach { g ->
+                            FilterChip(
+                                selected = bookmarkGroup.trim() == g,
+                                onClick = { bookmarkGroup = if (bookmarkGroup.trim() == g) "" else g },
+                                label = { Text(g) },
+                            )
+                        }
+                    }
+                }
                 if (shared.latitude != null && shared.longitude != null) {
                     Text(
                         text = String.format(java.util.Locale.US, "좌표 인식됨: %.5f, %.5f", shared.latitude, shared.longitude),
@@ -545,7 +576,7 @@ private fun SharedPlaceImportDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
                     enabled = title.trim().isNotEmpty(),
-                    onClick = { onSaveToBookmark(title.trim()) },
+                    onClick = { onSaveToBookmark(title.trim(), bookmarkGroup.trim()) },
                 ) {
                     Text("북마크 저장")
                 }
