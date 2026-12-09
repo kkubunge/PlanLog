@@ -63,6 +63,42 @@ class PlaceSearchClient(private val appContext: Context) {
         reverseGeocodePlace(latitude, longitude).second
 
     /**
+     * 주소 또는 장소명으로 위도/경도 좌표를 조회한다. (기기 Geocoder 우선 → Nominatim 폴백)
+     */
+    suspend fun geocodeCoordinates(title: String, address: String): Pair<Double, Double>? = withContext(Dispatchers.IO) {
+        val cleanAddr = address.trim()
+        val cleanTitle = title.trim()
+        val addrWithoutKoreanCountry = cleanAddr
+            .replace(Regex("""\s+(?:일본|대한민국|한국)$"""), "")
+            .trim()
+        val queries = listOf(
+            cleanAddr,
+            addrWithoutKoreanCountry,
+            listOf(cleanTitle, cleanAddr).filter { it.isNotBlank() }.joinToString(" "),
+            cleanTitle,
+        ).map { it.trim() }.filter { it.length >= 2 }.distinct()
+
+        for (q in queries) {
+            val geoCoord = runCatching {
+                @Suppress("DEPRECATION")
+                val found = Geocoder(appContext, Locale.KOREA).getFromLocationName(q, 1)?.firstOrNull()
+                if (found != null && !(found.latitude == 0.0 && found.longitude == 0.0)) {
+                    found.latitude to found.longitude
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (geoCoord != null) return@withContext geoCoord
+
+            val osmCoord = searchNominatim(q).firstOrNull {
+                it.latitude != null && it.longitude != null && !(it.latitude == 0.0 && it.longitude == 0.0)
+            }?.let { it.latitude!! to it.longitude!! }
+            if (osmCoord != null) return@withContext osmCoord
+        }
+        null
+    }
+
+    /**
      * 좌표로부터 실제 POI 장소명(있을 경우)과 전체 주소를 함께 조회한다.
      * 번지수나 국가명 같은 무의미한 문자열은 장소명에서 제외한다.
      */

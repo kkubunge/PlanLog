@@ -76,6 +76,20 @@ class GoogleMapsLinkParserTest {
     }
 
     @Test
+    fun extractsCoordinatesFromGoogleMapsHtmlOgImage() {
+        val html = """
+            <html><head>
+              <meta property="og:title" content="고텐바 프리미엄 아웃렛 · 1312 Fukasawa, Gotemba, Shizuoka 412-0023 일본" />
+              <meta property="og:image" content="https://maps.google.com/maps/api/staticmap?center=35.307022%2C138.965079&amp;zoom=15&amp;size=256x256" />
+            </head></html>
+        """.trimIndent()
+        val coords = GoogleMapsLinkParser.extractCoordinatesFromHtml(html)
+        assertNotNull(coords)
+        assertEquals(35.307022, coords!!.first, 0.0001)
+        assertEquals(138.965079, coords.second, 0.0001)
+    }
+
+    @Test
     fun invalidTextReturnsNull() {
         assertNull(GoogleMapsLinkParser.parseStatic("그냥 일반 텍스트입니다"))
     }

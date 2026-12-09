@@ -666,12 +666,20 @@ fun SpotEditorSheet(
                             if (parsed != null) {
                                 if (parsed.title.isNotBlank()) title = parsed.title
                                 if (parsed.address.isNotBlank()) address = parsed.address
-                                if (parsed.latitude != null && parsed.longitude != null) {
-                                    latitude = parsed.latitude
-                                    longitude = parsed.longitude
+                                val resolvedLatLng = if (parsed.latitude != null && parsed.longitude != null) {
+                                    parsed.latitude to parsed.longitude
+                                } else {
+                                    placeSearchClient.geocodeCoordinates(parsed.title, parsed.address)
+                                }
+                                if (resolvedLatLng != null) {
+                                    latitude = resolvedLatLng.first
+                                    longitude = resolvedLatLng.second
                                     previewMapFocusKey++
                                     if (address.isBlank()) {
-                                        val resolvedAddr = placeSearchClient.reverseGeocode(parsed.latitude, parsed.longitude)
+                                        val resolvedAddr = placeSearchClient.reverseGeocode(
+                                            resolvedLatLng.first,
+                                            resolvedLatLng.second,
+                                        )
                                         if (resolvedAddr.isNotBlank()) {
                                             address = resolvedAddr
                                         }

@@ -379,10 +379,10 @@ fun PlanLogMapView(
             }
         }
 
-        // 일차별 번호 마커 (불변 맵으로 계산하여 재컴포지션 시 번호 변동 방지)
-        val spotSeqMap = remember(validSpots) {
+        // 일차별 번호 마커 (타임라인 실제 순번과 1:1 일치하도록 전체 spots 기준 계산)
+        val spotSeqMap = remember(spots) {
             buildMap {
-                validSpots.groupBy { it.dayNumber }.forEach { (_, list) ->
+                spots.groupBy { it.dayNumber }.forEach { (_, list) ->
                     list.forEachIndexed { idx, s -> put(s.id, idx + 1) }
                 }
             }

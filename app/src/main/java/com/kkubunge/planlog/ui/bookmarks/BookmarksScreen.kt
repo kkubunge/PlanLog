@@ -1113,14 +1113,19 @@ private fun BookmarkEditorDialog(
                             if (parsed != null) {
                                 if (parsed.title.isNotBlank()) title = parsed.title
                                 if (parsed.address.isNotBlank()) address = parsed.address
-                                if (parsed.latitude != null && parsed.longitude != null) {
-                                    latitude = parsed.latitude
-                                    longitude = parsed.longitude
+                                val resolvedLatLng = if (parsed.latitude != null && parsed.longitude != null) {
+                                    parsed.latitude to parsed.longitude
+                                } else {
+                                    placeSearchClient.geocodeCoordinates(parsed.title, parsed.address)
+                                }
+                                if (resolvedLatLng != null) {
+                                    latitude = resolvedLatLng.first
+                                    longitude = resolvedLatLng.second
                                     previewMapFocusKey++
                                     if (address.isBlank() || title.isBlank() || title == "구글 지도 공유 장소") {
                                         val (resolvedName, resolvedAddr) = placeSearchClient.reverseGeocodePlace(
-                                            parsed.latitude,
-                                            parsed.longitude,
+                                            resolvedLatLng.first,
+                                            resolvedLatLng.second,
                                         )
                                         if ((title.isBlank() || title == "구글 지도 공유 장소") && resolvedName.isNotBlank()) {
                                             title = resolvedName

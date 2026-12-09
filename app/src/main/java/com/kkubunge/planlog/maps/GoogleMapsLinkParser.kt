@@ -19,6 +19,7 @@ private data class ResolvedRedirectInfo(
     val finalUrl: String,
     val ogTitle: String = "",
     val ogDescription: String = "",
+    val htmlCoords: Pair<Double, Double>? = null,
 )
 
 object GoogleMapsLinkParser {
@@ -26,13 +27,15 @@ object GoogleMapsLinkParser {
     private val urlRegex = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
     private val atCoordRegex = Regex("""@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)""")
     private val bangCoordRegex = Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)""")
-    private val queryCoordRegex = Regex("""[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)""")
+    private val queryCoordRegex = Regex("""[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?)(?:,|%2[Cc])(-?\d+(?:\.\d+)?)""")
     private val queryTextRegex = Regex("""[?&](?:q|query)=([^&#]+)""")
     private val placeNameRegex = Regex("""/maps/place/([^/?#]+)""")
     private val coordsOnlyRegex = Regex("""-?\d+\.\d+\s*,\s*-?\d+\.\d+""")
     private val metaTagRegex = Regex("""<meta\s+[^>]+>""", RegexOption.IGNORE_CASE)
     private val contentAttrRegex = Regex("""content\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val propertyOrNameRegex = Regex("""(?:property|name|itemprop)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val staticMapCenterRegex = Regex("""(?:center|markers)=[^&"']*?(-?\d+\.\d+)(?:,|%2[Cc])(-?\d+\.\d+)""")
+    private val embeddedArrayCoordRegex = Regex("""\[null\s*,\s*null\s*,\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\]""")
 
     // 일본 우편번호(〒123-4567), 영문/해외 도로명 번호+쉼표 주소(1312 Fukasawa, Gotemba, ...), 한국 행정구역 주소 분리용 패턴
     private val japanPostalSplitRegex = Regex("""^(.+?)\s+(〒\d{3}-\d{4}.*)$""")
@@ -70,7 +73,9 @@ object GoogleMapsLinkParser {
         }
         val resolvedUrl = redirectInfo?.finalUrl?.ifBlank { extractedUrl } ?: extractedUrl
 
-        val coords = extractCoordinates(resolvedUrl) ?: extractCoordinates(trimmed)
+        val coords = extractCoordinates(resolvedUrl)
+            ?: extractCoordinates(trimmed)
+            ?: redirectInfo?.htmlCoords
         val (title, address) = extractTitleAndAddress(
             rawText = trimmed,
             resolvedUrl = resolvedUrl,
@@ -124,12 +129,44 @@ object GoogleMapsLinkParser {
             if (match != null) {
                 val lat = match.groupValues[1].toDoubleOrNull()
                 val lng = match.groupValues[2].toDoubleOrNull()
-                if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
-                    return lat to lng
+                if (isValidCoordinate(lat, lng)) {
+                    return lat!! to lng!!
                 }
             }
         }
         return null
+    }
+
+    fun extractCoordinatesFromHtml(html: String): Pair<Double, Double>? {
+        if (html.isBlank()) return null
+        val ogImage = extractMetaContent(html, setOf("og:image", "image"))
+        if (ogImage.isNotBlank()) {
+            staticMapCenterRegex.find(ogImage)?.let { m ->
+                val lat = m.groupValues[1].toDoubleOrNull()
+                val lng = m.groupValues[2].toDoubleOrNull()
+                if (isValidCoordinate(lat, lng)) return lat!! to lng!!
+            }
+        }
+        val htmlCandidates = listOf(
+            bangCoordRegex.find(html),
+            staticMapCenterRegex.find(html),
+            embeddedArrayCoordRegex.find(html),
+            atCoordRegex.find(html),
+        )
+        for (match in htmlCandidates) {
+            if (match != null) {
+                val lat = match.groupValues[1].toDoubleOrNull()
+                val lng = match.groupValues[2].toDoubleOrNull()
+                if (isValidCoordinate(lat, lng)) return lat!! to lng!!
+            }
+        }
+        return null
+    }
+
+    private fun isValidCoordinate(lat: Double?, lng: Double?): Boolean {
+        return lat != null && lng != null &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 &&
+            !(lat == 0.0 && lng == 0.0)
     }
 
     fun extractTitle(rawText: String, resolvedUrl: String): String {
@@ -350,9 +387,15 @@ object GoogleMapsLinkParser {
                     runCatching {
                         val reader = resp.body?.charStream()
                         if (reader != null) {
-                            val buf = CharArray(32768)
-                            val read = reader.read(buf)
-                            if (read > 0) String(buf, 0, read) else ""
+                            val maxChars = 65536
+                            val sb = StringBuilder(8192)
+                            val buf = CharArray(4096)
+                            while (sb.length < maxChars) {
+                                val read = reader.read(buf, 0, minOf(buf.size, maxChars - sb.length))
+                                if (read <= 0) break
+                                sb.append(buf, 0, read)
+                            }
+                            sb.toString()
                         } else {
                             ""
                         }
@@ -370,10 +413,16 @@ object GoogleMapsLinkParser {
                 } else {
                     ""
                 }
+                val htmlCoords = if (htmlHead.isNotEmpty()) {
+                    extractCoordinatesFromHtml(htmlHead)
+                } else {
+                    null
+                }
                 ResolvedRedirectInfo(
                     finalUrl = finalUrl,
                     ogTitle = ogTitle,
                     ogDescription = ogDesc,
+                    htmlCoords = htmlCoords,
                 )
             }
         }.getOrNull()

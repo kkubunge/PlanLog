@@ -97,6 +97,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.kkubunge.planlog.maps.GoogleMapsHelper
+import com.kkubunge.planlog.maps.GoogleMapsLinkParser
 import com.kkubunge.planlog.model.ChecklistItem
 import com.kkubunge.planlog.model.SavedPlaceBookmark
 import com.kkubunge.planlog.model.TravelSpot
@@ -195,6 +196,45 @@ fun TripDetailScreen(
             (1..trip.dayCount).flatMap { day -> trip.spotsForDay(day) }
         } else {
             trip.spotsForDay(selectedDay)
+        }
+    }
+
+    // 주소나 구글맵 링크는 있는데 좌표가 비어 있는 장소(예: 공유 단축 링크)를 자동으로 지오코딩해 지도에 즉시 반영
+    val attemptedCoordResolveKeys = remember(trip.id) { mutableSetOf<String>() }
+    val missingCoordSignature = remember(trip.spots) {
+        trip.spots
+            .filter { !it.hasCoordinates && (it.address.isNotBlank() || it.googleMapsUrl.isNotBlank() || it.title.isNotBlank()) }
+            .map { "${it.id}|${it.title}|${it.address}|${it.googleMapsUrl}" }
+    }
+    LaunchedEffect(trip.id, missingCoordSignature) {
+        val candidates = trip.spots.filter {
+            !it.hasCoordinates && (it.address.isNotBlank() || it.googleMapsUrl.isNotBlank() || it.title.isNotBlank())
+        }
+        for (spot in candidates) {
+            val attemptKey = "${spot.id}|${spot.title}|${spot.address}|${spot.googleMapsUrl}"
+            if (!attemptedCoordResolveKeys.add(attemptKey)) continue
+
+            var resolvedLatLng: Pair<Double, Double>? = null
+            if (spot.googleMapsUrl.isNotBlank()) {
+                val parsed = runCatching { GoogleMapsLinkParser.parseSharedText(spot.googleMapsUrl) }.getOrNull()
+                if (parsed?.latitude != null && parsed.longitude != null) {
+                    resolvedLatLng = parsed.latitude to parsed.longitude
+                }
+            }
+            if (resolvedLatLng == null) {
+                resolvedLatLng = runCatching {
+                    placeSearchClient.geocodeCoordinates(spot.title, spot.address)
+                }.getOrNull()
+            }
+            if (resolvedLatLng != null) {
+                onUpsertSpot(
+                    spot.copy(
+                        latitude = resolvedLatLng.first,
+                        longitude = resolvedLatLng.second,
+                    ),
+                    null,
+                )
+            }
         }
     }
 
@@ -453,6 +493,7 @@ fun TripDetailScreen(
                             val mode = displayedSpots.firstOrNull()?.nextTravelMode ?: "transit"
                             GoogleMapsHelper.openDayRoute(context, displayedSpots, mode)
                         },
+                        onEditSpot = { editingSpot = it },
                     )
                 }
 
@@ -1245,9 +1286,17 @@ private fun FullMapTabContent(
     spots: List<TravelSpot>,
     onOpenSpotMaps: (TravelSpot) -> Unit,
     onOpenDayRoute: () -> Unit,
+    onEditSpot: (TravelSpot) -> Unit,
 ) {
     val context = LocalContext.current
     val coordSpots = remember(spots) { spots.filter { it.hasCoordinates } }
+    val spotSeqMap = remember(spots) {
+        buildMap {
+            spots.groupBy { it.dayNumber }.forEach { (_, list) ->
+                list.forEachIndexed { idx, s -> put(s.id, idx + 1) }
+            }
+        }
+    }
     var focusSpotId by remember(coordSpots) { mutableStateOf(coordSpots.firstOrNull()?.id) }
     var focusKey by remember { mutableIntStateOf(0) }
 
@@ -1277,7 +1326,7 @@ private fun FullMapTabContent(
             }
         }
 
-        if (coordSpots.isNotEmpty()) {
+        if (spots.isNotEmpty()) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1287,17 +1336,27 @@ private fun FullMapTabContent(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    itemsIndexed(coordSpots, key = { _, s -> s.id }) { idx, spot ->
-                        val isSelected = spot.id == focusSpotId
+                    itemsIndexed(spots, key = { _, s -> s.id }) { idx, spot ->
+                        val isSelected = spot.hasCoordinates && spot.id == focusSpotId
                         val dayColor = TripDateUtils.dayColor(spot.dayNumber)
+                        val seq = spotSeqMap[spot.id] ?: (idx + 1)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (isSelected) dayColor else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = if (!spot.hasCoordinates) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier
-                                .width(195.dp)
+                                .width(200.dp)
                                 .clickable {
-                                    focusSpotId = spot.id
-                                    focusKey++
+                                    if (spot.hasCoordinates) {
+                                        focusSpotId = spot.id
+                                        focusKey++
+                                    } else {
+                                        onEditSpot(spot)
+                                    }
                                 },
                         ) {
                             Column(
@@ -1305,7 +1364,7 @@ private fun FullMapTabContent(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = "Day ${spot.dayNumber} · ${spot.title}",
+                                    text = "#$seq · ${spot.title}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
@@ -1313,11 +1372,21 @@ private fun FullMapTabContent(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${spot.startTime} · ${spot.category.label}",
+                                    text = if (spot.hasCoordinates) {
+                                        "Day ${spot.dayNumber} · ${spot.startTime} · ${spot.category.label}"
+                                    } else {
+                                        "위치 미지정 · 탭하여 좌표 지정"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = when {
+                                        isSelected -> Color.White.copy(alpha = 0.85f)
+                                        !spot.hasCoordinates -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                val next = coordSpots.getOrNull(idx + 1)
+                                val next = spots.getOrNull(idx + 1)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
                                         text = "구글맵",

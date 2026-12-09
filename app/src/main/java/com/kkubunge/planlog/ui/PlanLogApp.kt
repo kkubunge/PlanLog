@@ -124,20 +124,28 @@ fun PlanLogApp(
         val parsed = GoogleMapsLinkParser.parseSharedText(payload.rawText, payload.subject)
         onConsumeSharedText()
         if (parsed != null) {
-            val enriched = if (
-                (parsed.address.isBlank() || parsed.title == "구글 지도 공유 장소") &&
-                parsed.latitude != null &&
-                parsed.longitude != null
+            var enriched = parsed
+            // 구글맵 단축 링크에 좌표가 누락된 경우 주소/장소명으로 자동 지오코딩 보강
+            if (enriched.latitude == null || enriched.longitude == null) {
+                val geocoded = runCatching {
+                    placeSearchClient.geocodeCoordinates(enriched.title, enriched.address)
+                }.getOrNull()
+                if (geocoded != null) {
+                    enriched = enriched.copy(latitude = geocoded.first, longitude = geocoded.second)
+                }
+            }
+            if (
+                (enriched.address.isBlank() || enriched.title == "구글 지도 공유 장소") &&
+                enriched.latitude != null &&
+                enriched.longitude != null
             ) {
                 val (revName, revAddr) = runCatching {
-                    placeSearchClient.reverseGeocodePlace(parsed.latitude, parsed.longitude)
+                    placeSearchClient.reverseGeocodePlace(enriched.latitude!!, enriched.longitude!!)
                 }.getOrDefault("" to "")
-                parsed.copy(
-                    title = if (parsed.title == "구글 지도 공유 장소" && revName.isNotBlank()) revName else parsed.title,
-                    address = parsed.address.ifBlank { revAddr },
+                enriched = enriched.copy(
+                    title = if (enriched.title == "구글 지도 공유 장소" && revName.isNotBlank()) revName else enriched.title,
+                    address = enriched.address.ifBlank { revAddr },
                 )
-            } else {
-                parsed
             }
             parsedSharedPlace = enriched
         }
