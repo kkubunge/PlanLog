@@ -1,7 +1,7 @@
 # 빌드 실패 로그
 
-- commit: `df389a52f2c2c6aa9a2a233696bf03140e5c5473`
-- run: https://github.com/kkubunge/PlanLog/actions/runs/48046563510
+- commit: `3359b02f0600e5cfc5d892394ba321d1cfd8a8bd`
+- run: https://github.com/kkubunge/PlanLog/actions/runs/48232325617
 
 ## 주요 오류 요약
 ```
@@ -9,8 +9,8 @@
 > Task :app:preBuild UP-TO-DATE
 > Task :app:preDebugBuild UP-TO-DATE
 > Task :app:generateDebugBuildConfig
-> Task :app:checkDebugAarMetadata
 > Task :app:generateDebugResValues FROM-CACHE
+> Task :app:checkDebugAarMetadata
 > Task :app:mapDebugSourceSetPaths
 > Task :app:generateDebugResources FROM-CACHE
 > Task :app:mergeDebugResources FROM-CACHE
@@ -24,6 +24,7 @@
 > Task :app:preDebugUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileDebugUnitTest FROM-CACHE
 > Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:processDebugManifestForPackage
 > Task :app:mergeDebugShaders
 > Task :app:compileDebugShaders NO-SOURCE
 > Task :app:generateDebugAssets UP-TO-DATE
@@ -34,16 +35,14 @@
 > Task :app:checkDebugDuplicateClasses
 > Task :app:mergeDebugNativeLibs
 > Task :app:mergeExtDexDebug FROM-CACHE
+> Task :app:processDebugResources
 > Task :app:mergeLibDexDebug FROM-CACHE
 > Task :app:validateSigningDebug
 > Task :app:writeDebugAppMetadata
-> Task :app:processDebugManifestForPackage
-> Task :app:stripDebugDebugSymbols
 > Task :app:writeDebugSigningConfigVersions
-> Task :app:processDebugResources
+> Task :app:stripDebugDebugSymbols
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/trips/TripsScreen.kt:772:39 Unresolved reference 'KeyboardOptions'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/trips/TripsScreen.kt:772:70 Unresolved reference 'KeyboardType'.
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/util/MemoImageCompressor.kt:53:58 Argument type mismatch: actual type is 'kotlin.Int?', but 'kotlin.Int' was expected.
 FAILURE: Build failed with an exception.
 * What went wrong:
 > A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
@@ -62,8 +61,8 @@ Daemon will be stopped at the end of the build
 > Task :app:preBuild UP-TO-DATE
 > Task :app:preDebugBuild UP-TO-DATE
 > Task :app:generateDebugBuildConfig
-> Task :app:checkDebugAarMetadata
 > Task :app:generateDebugResValues FROM-CACHE
+> Task :app:checkDebugAarMetadata
 > Task :app:mapDebugSourceSetPaths
 > Task :app:generateDebugResources FROM-CACHE
 > Task :app:mergeDebugResources FROM-CACHE
@@ -77,6 +76,7 @@ Daemon will be stopped at the end of the build
 > Task :app:preDebugUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileDebugUnitTest FROM-CACHE
 > Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:processDebugManifestForPackage
 > Task :app:mergeDebugShaders
 > Task :app:compileDebugShaders NO-SOURCE
 > Task :app:generateDebugAssets UP-TO-DATE
@@ -87,21 +87,18 @@ Daemon will be stopped at the end of the build
 > Task :app:checkDebugDuplicateClasses
 > Task :app:mergeDebugNativeLibs
 > Task :app:mergeExtDexDebug FROM-CACHE
+> Task :app:processDebugResources
 > Task :app:mergeLibDexDebug FROM-CACHE
 > Task :app:validateSigningDebug
 > Task :app:writeDebugAppMetadata
-> Task :app:processDebugManifestForPackage
+> Task :app:writeDebugSigningConfigVersions
 
 > Task :app:stripDebugDebugSymbols
 Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so.
 
-> Task :app:writeDebugSigningConfigVersions
-> Task :app:processDebugResources
-
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/trips/TripsScreen.kt:772:39 Unresolved reference 'KeyboardOptions'.
-e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/ui/trips/TripsScreen.kt:772:70 Unresolved reference 'KeyboardType'.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build_apk-1796728061775.json
+e: file:///home/runner/work/PlanLog/PlanLog/app/src/main/java/com/kkubunge/planlog/util/MemoImageCompressor.kt:53:58 Argument type mismatch: actual type is 'kotlin.Int?', but 'kotlin.Int' was expected.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build_apk-1796792271615.json
 
 FAILURE: Build failed with an exception.
 
@@ -310,6 +307,6 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 27s
+BUILD FAILED in 21s
 30 actionable tasks: 18 executed, 12 from cache
 ```
