@@ -59,9 +59,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.kkubunge.planlog.BuildConfig
 import com.kkubunge.planlog.data.PlanLogRepository
 import com.kkubunge.planlog.model.AppSettings
+import com.kkubunge.planlog.model.BackupImportResult
 import com.kkubunge.planlog.model.SetupPayload
 import com.kkubunge.planlog.model.SyncStatus
 import com.kkubunge.planlog.ui.components.UpdateCenterCard
@@ -69,6 +71,10 @@ import com.kkubunge.planlog.update.RemoteVersionInfo
 import com.kkubunge.planlog.update.UpdateUiState
 import com.kkubunge.planlog.util.SetupCodeCodec
 import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,7 +90,7 @@ fun SettingsScreen(
     onOpenPermissionSettings: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onExportJson: () -> String,
-    onImportJson: (String) -> Result<Int>,
+    onImportJson: (String) -> Result<BackupImportResult>,
     onResetData: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -434,23 +440,70 @@ fun SettingsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Text("기본 이동 수단", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "새 장소 추가 및 PDF 일정표 출력 시 기본으로 사용할 이동 수단을 선택합니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val modeOptions = listOf(
+                            "transit" to "대중교통",
+                            "driving" to "차량",
+                            "walking" to "도보",
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            modeOptions.forEach { (mode, label) ->
+                                FilterChip(
+                                    selected = settings.defaultTravelMode == mode,
+                                    onClick = {
+                                        onUpdateSettings { it.copy(defaultTravelMode = mode) }
+                                        statusMessage = "기본 이동 수단을 '${label}'으로 변경했습니다."
+                                    },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Text("여행 데이터 백업 및 관리", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
                                 onClick = {
-                                    val jsonStr = onExportJson()
-                                    val intent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "PlanLog 여행 데이터 백업")
-                                        putExtra(Intent.EXTRA_TEXT, jsonStr)
+                                    runCatching {
+                                        val jsonStr = onExportJson()
+                                        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                        val ts = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                        val backupFile = File(exportsDir, "PlanLog_backup_$ts.json")
+                                        backupFile.writeText(jsonStr, Charsets.UTF_8)
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            backupFile,
+                                        )
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/json"
+                                            putExtra(Intent.EXTRA_SUBJECT, "PlanLog 여행 데이터 백업 ($ts)")
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "PlanLog 백업 파일 공유"))
+                                    }.onFailure { err ->
+                                        statusMessage = "백업 파일 생성 실패: ${err.message}"
                                     }
-                                    context.startActivity(Intent.createChooser(intent, "PlanLog 백업 내보내기"))
                                 },
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.Default.Share, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("백업 공유")
+                                Text("백업 파일 공유")
                             }
                             OutlinedButton(
                                 onClick = { showImportDialog = true },
@@ -496,7 +549,9 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         onImportJson(jsonInput).fold(
-                            onSuccess = { count -> statusMessage = "${count}개의 여행 일정을 불러왔습니다." },
+                            onSuccess = { res ->
+                                statusMessage = "여행 ${res.importedTrips}건 · 북마크 ${res.importedBookmarks}건을 불러왔습니다."
+                            },
                             onFailure = { err -> statusMessage = "가져오기 실패: ${err.message}" },
                         )
                         showImportDialog = false
@@ -513,7 +568,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
             title = { Text("데이터 초기화") },
-            text = { Text("모든 여행 일정을 초기 샘플 상태로 되돌릴까요?") },
+            text = { Text("모든 여행 일정과 북마크를 초기 샘플 상태로 되돌릴까요? (GitHub 동기화 저장소에도 반영됩니다)") },
             confirmButton = {
                 Button(
                     onClick = {

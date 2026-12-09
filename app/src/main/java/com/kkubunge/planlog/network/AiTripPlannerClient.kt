@@ -257,6 +257,7 @@ class AiTripPlannerClient {
     private fun callGemini(bodyJson: String, rawApiKey: String): String? {
         val endpoints = selectEndpointsForApiKey(resolveGeminiEndpoints(rawApiKey), rawApiKey)
         val mediaType = "application/json; charset=utf-8".toMediaType()
+        var lastErrorMsg: String? = null
 
         for (endpoint in endpoints) {
             val req = Request.Builder()
@@ -265,14 +266,31 @@ class AiTripPlannerClient {
                 .post(bodyJson.toRequestBody(mediaType))
                 .build()
 
-            val text = runCatching {
+            val attempt = runCatching {
                 httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    extractText(resp.body?.string().orEmpty())
+                    val respBody = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val apiErr = runCatching {
+                            json.parseToJsonElement(respBody).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                        }.getOrNull()
+                        lastErrorMsg = when (resp.code) {
+                            400 -> "AI 요청 형식 오류 (HTTP 400${apiErr?.let { ": $it" }.orEmpty()})"
+                            401, 403 -> "Gemini API 키 인증에 실패했습니다. 설정에서 API 키를 확인해 주세요. (HTTP ${resp.code})"
+                            429 -> "Gemini API 요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요. (HTTP 429)"
+                            else -> "AI 서버 오류 (HTTP ${resp.code}${apiErr?.let { ": $it" }.orEmpty()})"
+                        }
+                        return@use null
+                    }
+                    extractText(respBody)
                 }
+            }.onFailure { err ->
+                lastErrorMsg = "네트워크 오류: ${err.message ?: "연결할 수 없습니다."}"
             }.getOrNull()
 
-            if (!text.isNullOrBlank()) return text
+            if (!attempt.isNullOrBlank()) return attempt
+        }
+        if (!lastErrorMsg.isNullOrBlank()) {
+            throw IllegalStateException(lastErrorMsg)
         }
         return null
     }
@@ -296,10 +314,10 @@ internal fun resolveGeminiEndpoints(apiKey: String): List<String> {
     if (cleanKey.isEmpty()) return emptyList()
     val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
     return listOf(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$encodedKey",
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encodedKey",
-        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent?key=$encodedKey",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$encodedKey",
         "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$encodedKey",
+        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key=$encodedKey",
     )
 }
 

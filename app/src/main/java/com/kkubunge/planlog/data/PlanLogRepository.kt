@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import com.kkubunge.planlog.BuildConfig
 import com.kkubunge.planlog.model.AppSettings
+import com.kkubunge.planlog.model.BackupImportResult
 import com.kkubunge.planlog.model.ChecklistItem
 import com.kkubunge.planlog.model.PlanLogSnapshot
 import com.kkubunge.planlog.model.SavedPlaceBookmark
@@ -44,6 +45,7 @@ class PlanLogRepository(
 
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
+    private val stateLock = Any()
     private var autoPushJob: Job? = null
 
     private val json = Json {
@@ -196,9 +198,16 @@ class PlanLogRepository(
             createdAtMs = now,
             updatedAtMs = now,
         )
-        _trips.value = listOf(trip) + _trips.value
-        persistSnapshot()
-        markPendingUploadAndSchedulePush(trip.id)
+        synchronized(stateLock) {
+            _trips.value = listOf(trip) + _trips.value
+            persistSnapshot()
+            _syncMeta.value = _syncMeta.value.copy(
+                pendingUploadIds = _syncMeta.value.pendingUploadIds + trip.id,
+                pendingDeleteIds = _syncMeta.value.pendingDeleteIds - trip.id,
+            )
+            persistSyncMeta()
+        }
+        scheduleAutoPush()
         return trip
     }
 
@@ -215,6 +224,7 @@ class PlanLogRepository(
     ) {
         updateTrip(tripId) { trip ->
             val safeDays = dayCount.coerceIn(1, 30)
+            val clampedSpots = SyncMergeUtils.clampSpotsToDayCount(trip.spots, safeDays)
             trip.copy(
                 title = title.trim().ifBlank { trip.title },
                 destination = destination.trim().ifBlank { trip.destination },
@@ -224,19 +234,22 @@ class PlanLogRepository(
                 budgetWon = budgetWon.coerceAtLeast(0L),
                 coverColorIndex = coverColorIndex,
                 notes = notes.trim(),
+                spots = clampedSpots,
                 updatedAtMs = System.currentTimeMillis(),
             )
         }
     }
 
     fun deleteTrip(tripId: String) {
-        _trips.value = _trips.value.filterNot { it.id == tripId }
-        persistSnapshot()
-        _syncMeta.value = _syncMeta.value.copy(
-            pendingUploadIds = _syncMeta.value.pendingUploadIds - tripId,
-            pendingDeleteIds = _syncMeta.value.pendingDeleteIds + tripId,
-        )
-        persistSyncMeta()
+        synchronized(stateLock) {
+            _trips.value = _trips.value.filterNot { it.id == tripId }
+            persistSnapshot()
+            _syncMeta.value = _syncMeta.value.copy(
+                pendingUploadIds = _syncMeta.value.pendingUploadIds - tripId,
+                pendingDeleteIds = _syncMeta.value.pendingDeleteIds + tripId,
+            )
+            persistSyncMeta()
+        }
         scheduleAutoPush()
     }
 
@@ -275,9 +288,18 @@ class PlanLogRepository(
 
     fun upsertSpot(tripId: String, spot: TravelSpot, insertAtIndex: Int? = null) {
         updateTrip(tripId) { trip ->
-            val exists = trip.spots.any { it.id == spot.id }
-            val updatedSpots = if (exists) {
-                trip.spots.map { if (it.id == spot.id) spot else it }
+            val existingSpot = trip.spots.firstOrNull { it.id == spot.id }
+            val updatedSpots = if (existingSpot != null) {
+                val movedToDifferentDay = existingSpot.dayNumber != spot.dayNumber
+                val adjustedSpot = if (movedToDifferentDay) {
+                    val nextOrder = (trip.spots
+                        .filter { it.dayNumber == spot.dayNumber && it.id != spot.id }
+                        .maxOfOrNull { it.orderIndex } ?: -1) + 1
+                    spot.copy(orderIndex = nextOrder)
+                } else {
+                    spot
+                }
+                trip.spots.map { if (it.id == spot.id) adjustedSpot else it }
             } else if (insertAtIndex != null) {
                 val dayList = trip.spotsForDay(spot.dayNumber).toMutableList()
                 val safeIndex = insertAtIndex.coerceIn(0, dayList.size)
@@ -337,21 +359,41 @@ class PlanLogRepository(
             address = bookmark.address.trim(),
             memo = bookmark.memo.trim(),
         )
-        val existing = _bookmarks.value.filterNot {
-            it.id == normalized.id || (it.name.equals(cleanName, ignoreCase = true) && it.address == normalized.address)
+        synchronized(stateLock) {
+            val displacedIds = _bookmarks.value
+                .filter {
+                    it.id != normalized.id &&
+                        it.name.equals(cleanName, ignoreCase = true) &&
+                        it.address == normalized.address
+                }
+                .map { it.id }
+                .toSet()
+            val remaining = _bookmarks.value.filterNot {
+                it.id == normalized.id || it.id in displacedIds
+            }
+            _bookmarks.value = (listOf(normalized) + remaining).sortedByDescending { it.createdAtMs }
+            persistSnapshot()
+            _syncMeta.value = _syncMeta.value.copy(
+                bookmarksPendingUpload = true,
+                pendingUpsertBookmarkIds = (_syncMeta.value.pendingUpsertBookmarkIds - displacedIds) + normalized.id,
+                pendingDeleteBookmarkIds = (_syncMeta.value.pendingDeleteBookmarkIds - normalized.id) + displacedIds,
+            )
+            persistSyncMeta()
         }
-        _bookmarks.value = (listOf(normalized) + existing).sortedByDescending { it.createdAtMs }
-        persistSnapshot()
-        _syncMeta.value = _syncMeta.value.copy(bookmarksPendingUpload = true)
-        persistSyncMeta()
         scheduleAutoPush()
     }
 
     fun deleteBookmark(bookmarkId: String) {
-        _bookmarks.value = _bookmarks.value.filterNot { it.id == bookmarkId }
-        persistSnapshot()
-        _syncMeta.value = _syncMeta.value.copy(bookmarksPendingUpload = true)
-        persistSyncMeta()
+        synchronized(stateLock) {
+            _bookmarks.value = _bookmarks.value.filterNot { it.id == bookmarkId }
+            persistSnapshot()
+            _syncMeta.value = _syncMeta.value.copy(
+                bookmarksPendingUpload = true,
+                pendingDeleteBookmarkIds = _syncMeta.value.pendingDeleteBookmarkIds + bookmarkId,
+                pendingUpsertBookmarkIds = _syncMeta.value.pendingUpsertBookmarkIds - bookmarkId,
+            )
+            persistSyncMeta()
+        }
         scheduleAutoPush()
     }
 
@@ -477,13 +519,19 @@ class PlanLogRepository(
 
         syncMutex.withLock {
             _syncStatus.value = SyncStatus.Syncing("원격 저장소와 동기화 중...")
-            runCatching {
+            var needsFollowUpPush = false
+            val syncResult = runCatching {
                 val repo = currentSettings.syncRepo
                 val branch = currentSettings.syncBranch
                 val token = currentSettings.syncToken
-                var meta = _syncMeta.value
 
-                // 1. 대기 중인 삭제 처리
+                val (startTrips, startBookmarks, startMeta) = synchronized(stateLock) {
+                    Triple(_trips.value, _bookmarks.value, _syncMeta.value)
+                }
+                val startTripUpdatedAt = startTrips.associate { it.id to it.updatedAtMs }
+                var meta = startMeta
+
+                // 1. 대기 중인 여행 삭제 처리 (실패 시 대기 목록 유지)
                 if (meta.pendingDeleteIds.isNotEmpty()) {
                     for (delId in meta.pendingDeleteIds.toList()) {
                         syncClient.deleteTripFile(
@@ -493,19 +541,26 @@ class PlanLogRepository(
                             knownSha = meta.remoteShas[delId],
                             message = "Delete trip $delId from ${currentSettings.deviceName}",
                             token = token,
-                        )
+                        ).getOrThrow()
                         meta = meta.copy(
                             remoteShas = meta.remoteShas - delId,
                             pendingDeleteIds = meta.pendingDeleteIds - delId,
                         )
                     }
-                    _syncMeta.value = meta
-                    persistSyncMeta()
+                    synchronized(stateLock) {
+                        val cur = _syncMeta.value
+                        val newlyAddedDeletes = cur.pendingDeleteIds - startMeta.pendingDeleteIds
+                        _syncMeta.value = cur.copy(
+                            remoteShas = meta.remoteShas,
+                            pendingDeleteIds = meta.pendingDeleteIds + newlyAddedDeletes,
+                        )
+                        persistSyncMeta()
+                    }
                 }
 
                 // 2. 원격 트리 조회
                 val remoteTree = syncClient.fetchTripTree(repo, branch, token).getOrThrow()
-                val localMap = _trips.value.associateBy { it.id }.toMutableMap()
+                val localMap = startTrips.associateBy { it.id }.toMutableMap()
                 val newRemoteShas = meta.remoteShas.toMutableMap()
 
                 // 3. 원격에서 새로 생겼거나 변경된 여행 다운로드
@@ -562,70 +617,101 @@ class PlanLogRepository(
                     }
                 }
 
-                val now = System.currentTimeMillis()
-                _trips.value = localMap.values.sortedByDescending { it.updatedAtMs }
+                // 6. 북마크(bookmarks.json) 양방향 동기화 (삭제 tombstone 반영)
+                val remoteBookmarksPair = syncClient.fetchBookmarksFile(repo, branch, token).getOrThrow()
+                val remoteBmSha = remoteBookmarksPair?.first.orEmpty()
+                val remoteBmList = remoteBookmarksPair?.second
 
-                // 6. 북마크(bookmarks.json) 양방향 동기화
-                var nextBookmarksSha = meta.bookmarksRemoteSha
-                var nextBookmarksPending = meta.bookmarksPendingUpload
-                val remoteBookmarksPair = syncClient.fetchBookmarksFile(repo, branch, token).getOrNull()
-                if (remoteBookmarksPair != null) {
-                    val (rSha, rList) = remoteBookmarksPair
-                    if (meta.bookmarksPendingUpload) {
-                        val merged = (_bookmarks.value + rList)
-                            .distinctBy { it.id }
-                            .sortedByDescending { it.createdAtMs }
-                        _bookmarks.value = merged
-                        nextBookmarksSha = syncClient.putBookmarksFile(
-                            repo = repo,
-                            branch = branch,
-                            bookmarks = merged,
-                            message = "Sync bookmarks from ${currentSettings.deviceName}",
-                            token = token,
-                            existingSha = rSha,
-                        ).getOrDefault(rSha)
-                        nextBookmarksPending = false
-                    } else if (rSha != meta.bookmarksRemoteSha) {
-                        _bookmarks.value = rList.sortedByDescending { it.createdAtMs }
-                        nextBookmarksSha = rSha
-                    }
-                } else if (_bookmarks.value.isNotEmpty() || meta.bookmarksPendingUpload) {
-                    nextBookmarksSha = syncClient.putBookmarksFile(
+                val bmMerge = SyncMergeUtils.mergeBookmarks(
+                    local = startBookmarks,
+                    remote = remoteBmList,
+                    remoteSha = remoteBmSha,
+                    lastKnownRemoteSha = meta.bookmarksRemoteSha,
+                    knownRemoteIds = meta.bookmarksKnownRemoteIds,
+                    pendingUpsertIds = meta.pendingUpsertBookmarkIds,
+                    pendingDeleteIds = meta.pendingDeleteBookmarkIds,
+                    legacyPendingUpload = meta.bookmarksPendingUpload,
+                )
+
+                val nextBookmarksSha = if (bmMerge.shouldUpload) {
+                    syncClient.putBookmarksFile(
                         repo = repo,
                         branch = branch,
-                        bookmarks = _bookmarks.value,
-                        message = "Create bookmarks from ${currentSettings.deviceName}",
+                        bookmarks = bmMerge.merged,
+                        message = "Sync bookmarks from ${currentSettings.deviceName}",
                         token = token,
-                    ).getOrDefault("")
-                    nextBookmarksPending = false
+                        existingSha = remoteBmSha.takeIf { it.isNotBlank() },
+                    ).getOrThrow()
+                } else {
+                    remoteBmSha.ifBlank { meta.bookmarksRemoteSha }
+                }
+                val syncedRemoteBookmarkIds = bmMerge.merged.map { it.id }.toSet()
+
+                val now = System.currentTimeMillis()
+                val finalTripCount = synchronized(stateLock) {
+                    val currentMeta = _syncMeta.value
+                    val concurrentDeletedTrips = currentMeta.pendingDeleteIds - startMeta.pendingDeleteIds
+                    val concurrentUploadedTrips = currentMeta.pendingUploadIds - startMeta.pendingUploadIds
+
+                    val finalTripMap = localMap.toMutableMap()
+                    for (delId in concurrentDeletedTrips) {
+                        finalTripMap.remove(delId)
+                    }
+                    for (curTrip in _trips.value) {
+                        if (curTrip.id in concurrentDeletedTrips) continue
+                        val startUpdated = startTripUpdatedAt[curTrip.id] ?: -1L
+                        if (curTrip.id in concurrentUploadedTrips || curTrip.updatedAtMs > startUpdated) {
+                            finalTripMap[curTrip.id] = curTrip
+                        }
+                    }
+                    _trips.value = finalTripMap.values.sortedByDescending { it.updatedAtMs }
+
+                    val concurrentDeletedBms = currentMeta.pendingDeleteBookmarkIds - startMeta.pendingDeleteBookmarkIds
+                    val concurrentUpsertedBms = currentMeta.pendingUpsertBookmarkIds - startMeta.pendingUpsertBookmarkIds
+                    val finalBmMap = bmMerge.merged.associateBy { it.id }.toMutableMap()
+                    for (delBmId in concurrentDeletedBms) {
+                        finalBmMap.remove(delBmId)
+                    }
+                    for (curBm in _bookmarks.value) {
+                        if (curBm.id in concurrentUpsertedBms && curBm.id !in concurrentDeletedBms) {
+                            finalBmMap[curBm.id] = curBm
+                        }
+                    }
+                    _bookmarks.value = finalBmMap.values.sortedByDescending { it.createdAtMs }
+
+                    val hasConcurrentBm = concurrentDeletedBms.isNotEmpty() || concurrentUpsertedBms.isNotEmpty()
+                    val hasConcurrentTrips = concurrentDeletedTrips.isNotEmpty() || concurrentUploadedTrips.isNotEmpty()
+                    needsFollowUpPush = hasConcurrentBm || hasConcurrentTrips
+
+                    persistSnapshot()
+
+                    _syncMeta.value = meta.copy(
+                        remoteShas = newRemoteShas,
+                        pendingUploadIds = meta.pendingUploadIds + concurrentUploadedTrips,
+                        pendingDeleteIds = meta.pendingDeleteIds + concurrentDeletedTrips,
+                        lastSyncedAtMs = now,
+                        bookmarksRemoteSha = nextBookmarksSha,
+                        bookmarksPendingUpload = hasConcurrentBm,
+                        pendingDeleteBookmarkIds = concurrentDeletedBms,
+                        pendingUpsertBookmarkIds = concurrentUpsertedBms,
+                        bookmarksKnownRemoteIds = syncedRemoteBookmarkIds,
+                    )
+                    persistSyncMeta()
+                    _trips.value.size
                 }
 
-                persistSnapshot()
-
-                _syncMeta.value = meta.copy(
-                    remoteShas = newRemoteShas,
-                    lastSyncedAtMs = now,
-                    bookmarksRemoteSha = nextBookmarksSha,
-                    bookmarksPendingUpload = nextBookmarksPending,
-                )
-                persistSyncMeta()
-
                 _lastSyncedAt.value = now
-                _syncStatus.value = SyncStatus.Success(now, _trips.value.size)
-                _trips.value.size
+                _syncStatus.value = SyncStatus.Success(now, finalTripCount)
+                finalTripCount
             }.onFailure { err ->
                 _syncStatus.value = SyncStatus.Error(err.message ?: "동기화 실패")
             }
-        }
-    }
 
-    private fun markPendingUploadAndSchedulePush(tripId: String) {
-        _syncMeta.value = _syncMeta.value.copy(
-            pendingUploadIds = _syncMeta.value.pendingUploadIds + tripId,
-            pendingDeleteIds = _syncMeta.value.pendingDeleteIds - tripId,
-        )
-        persistSyncMeta()
-        scheduleAutoPush()
+            if (needsFollowUpPush && syncResult.isSuccess) {
+                scheduleAutoPush()
+            }
+            syncResult
+        }
     }
 
     private fun scheduleAutoPush() {
@@ -648,41 +734,91 @@ class PlanLogRepository(
         }.ifBlank { "Android" }
     }
 
-    fun exportTripsJson(): String {
-        val snapshot = PlanLogSnapshot(trips = _trips.value, settings = AppSettings())
-        return json.encodeToString(snapshot)
+    fun exportTripsJson(): String = synchronized(stateLock) {
+        val snapshot = PlanLogSnapshot(
+            trips = _trips.value,
+            settings = AppSettings(),
+            bookmarks = _bookmarks.value,
+        )
+        json.encodeToString(snapshot)
     }
 
-    fun importTripsJson(rawJson: String): Result<Int> = runCatching {
+    fun importTripsJson(rawJson: String): Result<BackupImportResult> = runCatching {
         val imported = json.decodeFromString<PlanLogSnapshot>(rawJson)
-        val existingIds = _trips.value.map { it.id }.toSet()
-        val newOnes = imported.trips.filterNot { it.id in existingIds }
-        _trips.value = (newOnes + _trips.value).sortedByDescending { it.updatedAtMs }
-        persistSnapshot()
-        newOnes.size
+        val result = synchronized(stateLock) {
+            val existingTripIds = _trips.value.map { it.id }.toSet()
+            val newTrips = imported.trips.filterNot { it.id in existingTripIds }
+            if (newTrips.isNotEmpty()) {
+                _trips.value = (newTrips + _trips.value).sortedByDescending { it.updatedAtMs }
+            }
+
+            val existingBmIds = _bookmarks.value.map { it.id }.toSet()
+            val newBookmarks = imported.bookmarks.filterNot { it.id in existingBmIds }
+            if (newBookmarks.isNotEmpty()) {
+                _bookmarks.value = (newBookmarks + _bookmarks.value).sortedByDescending { it.createdAtMs }
+            }
+
+            if (newTrips.isNotEmpty() || newBookmarks.isNotEmpty()) {
+                persistSnapshot()
+                val newTripIdSet = newTrips.map { it.id }.toSet()
+                val newBmIdSet = newBookmarks.map { it.id }.toSet()
+                _syncMeta.value = _syncMeta.value.copy(
+                    pendingUploadIds = _syncMeta.value.pendingUploadIds + newTripIdSet,
+                    pendingDeleteIds = _syncMeta.value.pendingDeleteIds - newTripIdSet,
+                    bookmarksPendingUpload = _syncMeta.value.bookmarksPendingUpload || newBmIdSet.isNotEmpty(),
+                    pendingUpsertBookmarkIds = _syncMeta.value.pendingUpsertBookmarkIds + newBmIdSet,
+                    pendingDeleteBookmarkIds = _syncMeta.value.pendingDeleteBookmarkIds - newBmIdSet,
+                )
+                persistSyncMeta()
+            }
+            BackupImportResult(
+                importedTrips = newTrips.size,
+                importedBookmarks = newBookmarks.size,
+            )
+        }
+        if (result.importedTrips > 0 || result.importedBookmarks > 0) {
+            scheduleAutoPush()
+        }
+        result
     }
 
     fun resetAllData() {
-        _trips.value = listOf(createDefaultSampleTrip())
-        persistSnapshot()
+        synchronized(stateLock) {
+            val sample = createDefaultSampleTrip()
+            val oldTripIds = _trips.value.map { it.id }.toSet() - sample.id
+            val oldBmIds = _bookmarks.value.map { it.id }.toSet()
+            _trips.value = listOf(sample)
+            _bookmarks.value = emptyList()
+            persistSnapshot()
+            _syncMeta.value = _syncMeta.value.copy(
+                pendingUploadIds = setOf(sample.id),
+                pendingDeleteIds = (_syncMeta.value.pendingDeleteIds + oldTripIds) - sample.id,
+                bookmarksPendingUpload = true,
+                pendingDeleteBookmarkIds = _syncMeta.value.pendingDeleteBookmarkIds + oldBmIds,
+                pendingUpsertBookmarkIds = emptySet(),
+            )
+            persistSyncMeta()
+        }
+        scheduleAutoPush()
     }
 
     private fun updateTrip(tripId: String, transform: (TripPlan) -> TripPlan) {
-        val updated = _trips.value.map { if (it.id == tripId) transform(it) else it }
-            .sortedByDescending { it.updatedAtMs }
-        _trips.value = updated
-        persistSnapshot()
-        markPendingUploadAndSchedulePush(tripId)
+        synchronized(stateLock) {
+            val updated = _trips.value.map { if (it.id == tripId) transform(it) else it }
+                .sortedByDescending { it.updatedAtMs }
+            _trips.value = updated
+            persistSnapshot()
+            _syncMeta.value = _syncMeta.value.copy(
+                pendingUploadIds = _syncMeta.value.pendingUploadIds + tripId,
+                pendingDeleteIds = _syncMeta.value.pendingDeleteIds - tripId,
+            )
+            persistSyncMeta()
+        }
+        scheduleAutoPush()
     }
 
-    private fun normalizeSpotOrder(spots: List<TravelSpot>): List<TravelSpot> {
-        return spots.groupBy { it.dayNumber }
-            .toSortedMap()
-            .flatMap { (_, daySpots) ->
-                daySpots.sortedWith(compareBy({ it.orderIndex }, { it.startTime }))
-                    .mapIndexed { idx, s -> s.copy(orderIndex = idx) }
-            }
-    }
+    private fun normalizeSpotOrder(spots: List<TravelSpot>): List<TravelSpot> =
+        SyncMergeUtils.normalizeSpotOrder(spots)
 
     companion object {
         fun defaultChecklistItems(): List<ChecklistItem> = listOf(

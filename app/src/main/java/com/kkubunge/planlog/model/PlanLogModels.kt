@@ -99,6 +99,14 @@ data class TripSyncMeta(
     val lastSyncedAtMs: Long = 0L,
     val bookmarksRemoteSha: String = "",
     val bookmarksPendingUpload: Boolean = false,
+    val pendingDeleteBookmarkIds: Set<String> = emptySet(),
+    val pendingUpsertBookmarkIds: Set<String> = emptySet(),
+    val bookmarksKnownRemoteIds: Set<String> = emptySet(),
+)
+
+data class BackupImportResult(
+    val importedTrips: Int,
+    val importedBookmarks: Int,
 )
 
 sealed interface SyncStatus {

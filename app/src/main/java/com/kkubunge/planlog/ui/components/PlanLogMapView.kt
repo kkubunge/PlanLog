@@ -87,15 +87,20 @@ private object MapTileLoader {
 
     private val semaphore = Semaphore(4)
     private val cache = object : LruCache<String, ImageBitmap>(300) {}
-    private val failedKeys = mutableSetOf<String>()
+    private val failedKeyTimestamps = mutableMapOf<String, Long>()
+    private const val FAILED_RETRY_COOLDOWN_MS = 30_000L
 
     fun getCached(z: Int, x: Int, y: Int): ImageBitmap? = cache.get("$z/$x/$y")
 
     suspend fun loadTile(z: Int, x: Int, y: Int): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = "$z/$x/$y"
         cache.get(key)?.let { return@withContext it }
-        synchronized(failedKeys) {
-            if (key in failedKeys) return@withContext null
+        val now = System.currentTimeMillis()
+        synchronized(failedKeyTimestamps) {
+            val failedAt = failedKeyTimestamps[key]
+            if (failedAt != null && now - failedAt < FAILED_RETRY_COOLDOWN_MS) {
+                return@withContext null
+            }
         }
 
         val maxIdx = 1 shl z
@@ -123,11 +128,12 @@ private object MapTileLoader {
                     }
                 }.getOrNull()
                 if (bmp != null) {
+                    synchronized(failedKeyTimestamps) { failedKeyTimestamps.remove(key) }
                     cache.put(key, bmp)
                     return@withPermit bmp
                 }
             }
-            synchronized(failedKeys) { failedKeys.add(key) }
+            synchronized(failedKeyTimestamps) { failedKeyTimestamps[key] = System.currentTimeMillis() }
             null
         }
     }
@@ -196,6 +202,10 @@ fun PlanLogMapView(
     val validSpots = remember(spots) {
         spots.filter { it.hasCoordinates }
     }
+    // 좌표·순서 변화 시에만 카메라를 자동 맞춤하여 완료 체크/메모 수정 등으로 줌/패닝이 리셋되지 않도록 함
+    val coordSignature = remember(validSpots) {
+        validSpots.map { Triple(it.id, it.latitude, it.longitude) }
+    }
     val density = LocalDensity.current
     val baseTilePx = with(density) { 210.dp.toPx() }
 
@@ -213,11 +223,12 @@ fun PlanLogMapView(
         var zoomLevel by remember { mutableDoubleStateOf(12.2) }
         var centerWx by remember { mutableDoubleStateOf(lngToWorldX(initLng)) }
         var centerWy by remember { mutableDoubleStateOf(latToWorldY(initLat)) }
-        var selectedSpotId by remember(validSpots) { mutableIntStateOf(0) }
-        var activeSpotId by remember(validSpots) { androidx.compose.runtime.mutableStateOf(validSpots.firstOrNull()?.id) }
+        var selectedSpotId by remember(coordSignature) { mutableIntStateOf(0) }
+        var activeSpotId by remember(coordSignature) { androidx.compose.runtime.mutableStateOf(validSpots.firstOrNull()?.id) }
         var tileRedrawTick by remember { mutableIntStateOf(0) }
 
-        LaunchedEffect(validSpots, widthPx, heightPx) {
+        val hasPickedPin = pickedPin != null
+        LaunchedEffect(coordSignature, hasPickedPin, widthPx, heightPx) {
             if (pickedPin != null) {
                 centerWx = lngToWorldX(pickedPin.second)
                 centerWy = latToWorldY(pickedPin.first)
@@ -228,7 +239,9 @@ fun PlanLogMapView(
                 centerWy = cWy
                 zoomLevel = fitZ
             }
-            activeSpotId = validSpots.firstOrNull()?.id
+            if (activeSpotId == null || validSpots.none { it.id == activeSpotId }) {
+                activeSpotId = validSpots.firstOrNull()?.id
+            }
             selectedSpotId++
         }
 

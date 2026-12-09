@@ -324,8 +324,9 @@ class AppUpdater(private val appContext: Context) {
         val partFile = File(updatesDir, "PlanLog-update.apk.part")
         val finalFile = File(updatesDir, "PlanLog-update.apk")
 
+        val sep = if ('?' in info.apkUrl) "&" else "?"
         val request = Request.Builder()
-            .url("${info.apkUrl}?t=${System.currentTimeMillis()}")
+            .url("${info.apkUrl}${sep}t=${System.currentTimeMillis()}")
             .header("Cache-Control", "no-cache")
             .build()
 

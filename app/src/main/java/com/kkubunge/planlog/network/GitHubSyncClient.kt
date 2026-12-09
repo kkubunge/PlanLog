@@ -215,11 +215,29 @@ class GitHubSyncClient {
     ): Result<Unit> = runCatching {
         val normalized = normalizeRepo(repo)
         val encodedPath = encodeRepoPath("trips/$tripId.json")
-        val sha = knownSha?.takeIf { it.isNotBlank() }
+        var sha = knownSha?.takeIf { it.isNotBlank() }
             ?: fetchFileSha(normalized, branch, encodedPath, token)
             ?: return@runCatching
 
         val url = "https://api.github.com/repos/$normalized/contents/$encodedPath"
+        val firstAttempt = executeDelete(url, branch, sha, message, token)
+        if (firstAttempt.isSuccess) return@runCatching
+
+        val freshSha = fetchFileSha(normalized, branch, encodedPath, token) ?: return@runCatching
+        if (freshSha != sha) {
+            executeDelete(url, branch, freshSha, message, token).getOrThrow()
+            return@runCatching
+        }
+        throw firstAttempt.exceptionOrNull() ?: IllegalStateException("여행 삭제 동기화 실패")
+    }
+
+    private fun executeDelete(
+        url: String,
+        branch: String,
+        sha: String,
+        message: String,
+        token: String,
+    ): Result<Unit> = runCatching {
         val payload = json.encodeToString(
             DeleteContentRequest(
                 message = message,

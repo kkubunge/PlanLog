@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -95,6 +96,7 @@ import com.kkubunge.planlog.network.PlaceSearchClient
 import com.kkubunge.planlog.ui.components.PlanLogMapView
 import com.kkubunge.planlog.util.MemoImageCompressor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -107,6 +109,7 @@ fun SpotEditorSheet(
     initialDay: Int,
     initialSpot: TravelSpot?,
     customTourApiKey: String,
+    defaultTravelMode: String = "transit",
     placeSearchClient: PlaceSearchClient,
     bookmarks: List<SavedPlaceBookmark>,
     onSaveBookmark: (SavedPlaceBookmark) -> Unit,
@@ -122,19 +125,24 @@ fun SpotEditorSheet(
     var searchResults by remember { mutableStateOf<List<PlaceSearchResult>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
 
-    var dayNumber by remember { mutableIntStateOf(initialSpot?.dayNumber ?: initialDay.coerceIn(1, dayCount.coerceAtLeast(1))) }
-    var title by remember { mutableStateOf(initialSpot?.title ?: "") }
-    var category by remember { mutableStateOf(initialSpot?.category ?: SpotCategory.SIGHTSEEING) }
-    var startTime by remember { mutableStateOf(initialSpot?.startTime ?: "10:00") }
-    var address by remember { mutableStateOf(initialSpot?.address ?: "") }
-    var latitude by remember { mutableStateOf(initialSpot?.latitude) }
-    var longitude by remember { mutableStateOf(initialSpot?.longitude) }
-    var costText by remember {
+    var dayNumber by remember(initialSpot?.id, initialDay) {
+        mutableIntStateOf(initialSpot?.dayNumber ?: initialDay.coerceIn(1, dayCount.coerceAtLeast(1)))
+    }
+    var title by remember(initialSpot?.id) { mutableStateOf(initialSpot?.title ?: "") }
+    var category by remember(initialSpot?.id) { mutableStateOf(initialSpot?.category ?: SpotCategory.SIGHTSEEING) }
+    var startTime by remember(initialSpot?.id) { mutableStateOf(initialSpot?.startTime ?: "10:00") }
+    var durationText by remember(initialSpot?.id) {
+        mutableStateOf((initialSpot?.durationMinutes ?: 60).toString())
+    }
+    var address by remember(initialSpot?.id) { mutableStateOf(initialSpot?.address ?: "") }
+    var latitude by remember(initialSpot?.id) { mutableStateOf(initialSpot?.latitude) }
+    var longitude by remember(initialSpot?.id) { mutableStateOf(initialSpot?.longitude) }
+    var costText by remember(initialSpot?.id) {
         mutableStateOf(if ((initialSpot?.estimatedCostWon ?: 0L) > 0L) initialSpot!!.estimatedCostWon.toString() else "")
     }
-    var memo by remember { mutableStateOf(initialSpot?.memo ?: "") }
-    var imageUrl by remember { mutableStateOf(initialSpot?.imageUrl ?: "") }
-    var googleMapsUrl by remember { mutableStateOf(initialSpot?.googleMapsUrl ?: "") }
+    var memo by remember(initialSpot?.id) { mutableStateOf(initialSpot?.memo ?: "") }
+    var imageUrl by remember(initialSpot?.id) { mutableStateOf(initialSpot?.imageUrl ?: "") }
+    var googleMapsUrl by remember(initialSpot?.id) { mutableStateOf(initialSpot?.googleMapsUrl ?: "") }
     val memoImages = remember(initialSpot?.id) {
         mutableStateListOf<String>().apply { addAll(initialSpot?.memoImages.orEmpty()) }
     }
@@ -172,6 +180,29 @@ fun SpotEditorSheet(
         }
     }
 
+    fun buildSavedSpot(): TravelSpot {
+        val parsedDuration = (durationText.toIntOrNull() ?: 60).coerceIn(5, 720)
+        return TravelSpot(
+            id = initialSpot?.id ?: UUID.randomUUID().toString(),
+            dayNumber = dayNumber,
+            orderIndex = initialSpot?.orderIndex ?: 0,
+            title = title.trim(),
+            category = category,
+            startTime = startTime,
+            durationMinutes = parsedDuration,
+            address = address.trim(),
+            latitude = latitude,
+            longitude = longitude,
+            estimatedCostWon = costText.toLongOrNull() ?: 0L,
+            memo = memo.trim(),
+            imageUrl = imageUrl,
+            googleMapsUrl = googleMapsUrl,
+            isCompleted = initialSpot?.isCompleted ?: false,
+            nextTravelMode = initialSpot?.nextTravelMode ?: defaultTravelMode,
+            memoImages = memoImages.toList(),
+        )
+    }
+
     // 아래로 스크롤/드래그해도 절대 닫히지 않도록 고정 전체화면 Dialog 사용
     Dialog(
         onDismissRequest = onDismiss,
@@ -201,28 +232,7 @@ fun SpotEditorSheet(
                     actions = {
                         TextButton(
                             enabled = title.trim().isNotEmpty(),
-                            onClick = {
-                                val saved = TravelSpot(
-                                    id = initialSpot?.id ?: UUID.randomUUID().toString(),
-                                    dayNumber = dayNumber,
-                                    orderIndex = initialSpot?.orderIndex ?: 0,
-                                    title = title.trim(),
-                                    category = category,
-                                    startTime = startTime,
-                                    durationMinutes = initialSpot?.durationMinutes ?: 60,
-                                    address = address.trim(),
-                                    latitude = latitude,
-                                    longitude = longitude,
-                                    estimatedCostWon = costText.toLongOrNull() ?: 0L,
-                                    memo = memo.trim(),
-                                    imageUrl = imageUrl,
-                                    googleMapsUrl = googleMapsUrl,
-                                    isCompleted = initialSpot?.isCompleted ?: false,
-                                    nextTravelMode = initialSpot?.nextTravelMode ?: "transit",
-                                    memoImages = memoImages.toList(),
-                                )
-                                onSave(saved)
-                            },
+                            onClick = { onSave(buildSavedSpot()) },
                         ) {
                             Text("저장", fontWeight = FontWeight.Bold)
                         }
@@ -402,24 +412,38 @@ fun SpotEditorSheet(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        val parts = startTime.split(":")
-                        val h = parts.getOrNull(0)?.toIntOrNull() ?: 10
-                        val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                        TimePickerDialog(
-                            context,
-                            { _, selH, selM ->
-                                startTime = String.format(Locale.US, "%02d:%02d", selH, selM)
-                            },
-                            h,
-                            m,
-                            true,
-                        ).show()
-                    },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("시작 시간: $startTime")
+                    OutlinedButton(
+                        onClick = {
+                            val parts = startTime.split(":")
+                            val h = parts.getOrNull(0)?.toIntOrNull() ?: 10
+                            val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                            TimePickerDialog(
+                                context,
+                                { _, selH, selM ->
+                                    startTime = String.format(Locale.US, "%02d:%02d", selH, selM)
+                                },
+                                h,
+                                m,
+                                true,
+                            ).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("시작 시간: $startTime")
+                    }
+                    OutlinedTextField(
+                        value = durationText,
+                        onValueChange = { durationText = it.filter { ch -> ch.isDigit() }.take(3) },
+                        label = { Text("체류(분)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.width(108.dp),
+                    )
                 }
 
                 OutlinedTextField(
@@ -574,28 +598,7 @@ fun SpotEditorSheet(
 
                 Button(
                     enabled = title.trim().isNotEmpty(),
-                    onClick = {
-                        val saved = TravelSpot(
-                            id = initialSpot?.id ?: UUID.randomUUID().toString(),
-                            dayNumber = dayNumber,
-                            orderIndex = initialSpot?.orderIndex ?: 0,
-                            title = title.trim(),
-                            category = category,
-                            startTime = startTime,
-                            durationMinutes = initialSpot?.durationMinutes ?: 60,
-                            address = address.trim(),
-                            latitude = latitude,
-                            longitude = longitude,
-                            estimatedCostWon = costText.toLongOrNull() ?: 0L,
-                            memo = memo.trim(),
-                            imageUrl = imageUrl,
-                            googleMapsUrl = googleMapsUrl,
-                            isCompleted = initialSpot?.isCompleted ?: false,
-                            nextTravelMode = initialSpot?.nextTravelMode ?: "transit",
-                            memoImages = memoImages.toList(),
-                        )
-                        onSave(saved)
-                    },
+                    onClick = { onSave(buildSavedSpot()) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.Check, contentDescription = null)
@@ -723,6 +726,7 @@ private fun BookmarkPickerDialog(
     onDelete: (String) -> Unit,
 ) {
     var filterQuery by remember { mutableStateOf("") }
+    var deletingBookmark by remember { mutableStateOf<SavedPlaceBookmark?>(null) }
     val filtered = remember(bookmarks, filterQuery) {
         val q = filterQuery.trim().lowercase()
         if (q.isEmpty()) bookmarks else bookmarks.filter {
@@ -778,8 +782,16 @@ private fun BookmarkPickerDialog(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    IconButton(onClick = { onDelete(bm.id) }, modifier = Modifier.size(30.dp)) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "삭제", modifier = Modifier.size(16.dp))
+                                    IconButton(
+                                        onClick = { deletingBookmark = bm },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "삭제",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
                             }
@@ -792,6 +804,28 @@ private fun BookmarkPickerDialog(
             TextButton(onClick = onDismiss) { Text("닫기") }
         },
     )
+
+    deletingBookmark?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingBookmark = null },
+            title = { Text("장소 북마크 삭제", fontWeight = FontWeight.Bold) },
+            text = { Text("'${target.name}'을(를) 북마크에서 삭제할까요?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDelete(target.id)
+                        deletingBookmark = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("삭제")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingBookmark = null }) { Text("취소") }
+            },
+        )
+    }
 }
 
 data class PickedMapLocation(
@@ -826,6 +860,7 @@ fun MapLocationPickerDialog(
     var selectedCategory by remember { mutableStateOf<SpotCategory?>(null) }
     var selectedImageUrl by remember { mutableStateOf("") }
     var pickedFromSearch by remember { mutableStateOf(false) }
+    var reverseGeocodeJob by remember { mutableStateOf<Job?>(null) }
 
     fun runMapSearch() {
         val q = searchQuery.trim()
@@ -836,6 +871,7 @@ fun MapLocationPickerDialog(
             isSearching = false
             val firstWithCoord = searchResults.firstOrNull { it.latitude != null && it.longitude != null }
             if (firstWithCoord != null) {
+                reverseGeocodeJob?.cancel()
                 pickedPin = firstWithCoord.latitude!! to firstWithCoord.longitude!!
                 pinFocusKey++
                 selectedName = firstWithCoord.name
@@ -932,6 +968,7 @@ fun MapLocationPickerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
+                                        reverseGeocodeJob?.cancel()
                                         if (item.latitude != null && item.longitude != null) {
                                             pickedPin = item.latitude to item.longitude
                                             pinFocusKey++
@@ -975,7 +1012,8 @@ fun MapLocationPickerDialog(
                         showSelectedOverlay = false,
                         onMapTap = { lat, lng ->
                             pickedPin = lat to lng
-                            scope.launch {
+                            reverseGeocodeJob?.cancel()
+                            reverseGeocodeJob = scope.launch {
                                 val (resolvedName, resolvedAddr) = placeSearchClient.reverseGeocodePlace(lat, lng)
                                 if (resolvedAddr.isNotBlank()) {
                                     selectedAddress = resolvedAddr

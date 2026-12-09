@@ -67,12 +67,17 @@ class PlaceSearchClient(private val appContext: Context) {
      * 번지수나 국가명 같은 무의미한 문자열은 장소명에서 제외한다.
      */
     suspend fun reverseGeocodePlace(latitude: Double, longitude: Double): Pair<String, String> = withContext(Dispatchers.IO) {
-        val geocoderAddr = runCatching {
-            @Suppress("DEPRECATION")
-            Geocoder(appContext, Locale.KOREA).getFromLocation(latitude, longitude, 1)?.firstOrNull()
-        }.getOrNull()
+        val (geocoderAddr, reverseInfo) = coroutineScope {
+            val geoJob = async {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    Geocoder(appContext, Locale.KOREA).getFromLocation(latitude, longitude, 1)?.firstOrNull()
+                }.getOrNull()
+            }
+            val osmJob = async { fetchNominatimReversePlace(latitude, longitude) }
+            geoJob.await() to osmJob.await()
+        }
         val geocoderLine = geocoderAddr?.getAddressLine(0)?.trim().orEmpty()
-        val reverseInfo = fetchNominatimReversePlace(latitude, longitude)
 
         val resolvedAddress = geocoderLine.ifBlank { reverseInfo?.address.orEmpty() }
         val geocoderFeature = geocoderAddr?.featureName?.trim()

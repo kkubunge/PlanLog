@@ -49,7 +49,9 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -121,6 +123,7 @@ private enum class DetailSubTab(val label: String) {
 fun TripDetailScreen(
     trip: TripPlan,
     customTourApiKey: String,
+    defaultTravelMode: String = "transit",
     placeSearchClient: PlaceSearchClient,
     bookmarks: List<SavedPlaceBookmark>,
     onSaveBookmark: (SavedPlaceBookmark) -> Unit,
@@ -162,6 +165,7 @@ fun TripDetailScreen(
     var showInlineMap by remember { mutableStateOf(true) }
     var showEditTripDialog by remember { mutableStateOf(false) }
     var editingSpot by remember { mutableStateOf<TravelSpot?>(null) }
+    var deletingSpot by remember { mutableStateOf<TravelSpot?>(null) }
     var showAddSpotSheet by remember { mutableStateOf(false) }
     var insertAtOrderIndex by remember { mutableStateOf<Int?>(null) }
     var previewPhotoDataUrl by remember { mutableStateOf<String?>(null) }
@@ -173,9 +177,9 @@ fun TripDetailScreen(
         pageCount = { pageCount },
     )
 
-    LaunchedEffect(pagerState.currentPage) {
-        if (selectedDay != pagerState.currentPage) {
-            selectedDay = pagerState.currentPage
+    LaunchedEffect(pagerState.settledPage) {
+        if (selectedDay != pagerState.settledPage) {
+            selectedDay = pagerState.settledPage
         }
     }
 
@@ -250,9 +254,8 @@ fun TripDetailScreen(
                     }
                     IconButton(
                         onClick = {
-                            val routeSpots = if (selectedDay == 0) trip.spotsForDay(1) else displayedSpots
-                            val firstMode = routeSpots.firstOrNull()?.nextTravelMode ?: "transit"
-                            GoogleMapsHelper.openDayRoute(context, routeSpots, firstMode)
+                            val firstMode = displayedSpots.firstOrNull()?.nextTravelMode ?: "transit"
+                            GoogleMapsHelper.openDayRoute(context, displayedSpots, firstMode)
                         },
                     ) {
                         Icon(Icons.Default.Route, contentDescription = "구글맵 전체 경로", tint = MaterialTheme.colorScheme.primary)
@@ -303,8 +306,12 @@ fun TripDetailScreen(
                         scope.launch { pagerState.animateScrollToPage(day.coerceIn(0, pageCount - 1)) }
                     },
                     onAddDay = {
-                        onAddDay()
-                        selectedDay = trip.dayCount + 1
+                        if (trip.dayCount >= 30) {
+                            Toast.makeText(context, "여행 일수는 최대 30일까지 추가할 수 있습니다.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onAddDay()
+                            selectedDay = (trip.dayCount + 1).coerceAtMost(30)
+                        }
                     },
                 )
             }
@@ -364,7 +371,9 @@ fun TripDetailScreen(
                                         showAddSpotSheet = true
                                     },
                                     onEditSpot = { editingSpot = it },
-                                    onDeleteSpot = onDeleteSpot,
+                                    onDeleteSpot = { spotId ->
+                                        deletingSpot = trip.spots.firstOrNull { it.id == spotId }
+                                    },
                                     onToggleCompleted = onToggleSpotCompleted,
                                     onChangeTravelMode = onChangeSpotTravelMode,
                                     onMoveSpotOrder = onMoveSpotOrder,
@@ -478,6 +487,7 @@ fun TripDetailScreen(
             initialDay = if (selectedDay > 0) selectedDay else 1,
             initialSpot = editingSpot,
             customTourApiKey = customTourApiKey,
+            defaultTravelMode = defaultTravelMode,
             placeSearchClient = placeSearchClient,
             bookmarks = bookmarks,
             onSaveBookmark = onSaveBookmark,
@@ -509,6 +519,28 @@ fun TripDetailScreen(
             onApplyProposal = onApplyAiProposal,
             onUndoLastApply = onUndoAiApply,
             onDismiss = { showAiAssistant = false },
+        )
+    }
+
+    deletingSpot?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingSpot = null },
+            title = { Text("장소 삭제", fontWeight = FontWeight.Bold) },
+            text = { Text("'${target.title}'을(를) Day ${target.dayNumber} 일정에서 삭제할까요?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSpot(target.id)
+                        deletingSpot = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("삭제")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingSpot = null }) { Text("취소") }
+            },
         )
     }
 
@@ -913,6 +945,13 @@ private fun SpotTimelineCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (spot.durationMinutes > 0) {
+                    Text(
+                        text = "${spot.durationMinutes}분",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    )
+                }
             }
 
             Column(
@@ -1040,28 +1079,28 @@ private fun SpotTimelineCard(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onSaveBookmark, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.BookmarkAdd, contentDescription = "북마크 저장", modifier = Modifier.size(16.dp))
+                        IconButton(onClick = onSaveBookmark, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.BookmarkAdd, contentDescription = "북마크 저장", modifier = Modifier.size(18.dp))
                         }
                         if (canMoveUp) {
-                            IconButton(onClick = onMoveUp, modifier = Modifier.size(30.dp)) {
-                                Icon(Icons.Default.ArrowUpward, contentDescription = "위로", modifier = Modifier.size(16.dp))
+                            IconButton(onClick = onMoveUp, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.ArrowUpward, contentDescription = "위로", modifier = Modifier.size(18.dp))
                             }
                         }
                         if (canMoveDown) {
-                            IconButton(onClick = onMoveDown, modifier = Modifier.size(30.dp)) {
-                                Icon(Icons.Default.ArrowDownward, contentDescription = "아래로", modifier = Modifier.size(16.dp))
+                            IconButton(onClick = onMoveDown, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.ArrowDownward, contentDescription = "아래로", modifier = Modifier.size(18.dp))
                             }
                         }
-                        IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.Edit, contentDescription = "수정", modifier = Modifier.size(16.dp))
+                        IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Edit, contentDescription = "수정", modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 Icons.Default.DeleteOutline,
                                 contentDescription = "삭제",
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }

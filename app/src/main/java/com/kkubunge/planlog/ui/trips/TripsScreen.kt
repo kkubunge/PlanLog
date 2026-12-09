@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlightTakeoff
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -144,6 +146,20 @@ fun TripsScreen(
     var editingTrip by remember { mutableStateOf<TripPlan?>(null) }
     var deletingTrip by remember { mutableStateOf<TripPlan?>(null) }
     var showAiDialog by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filteredTrips = remember(trips, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            trips
+        } else {
+            trips.filter {
+                it.title.lowercase().contains(q) ||
+                    it.destination.lowercase().contains(q) ||
+                    it.notes.lowercase().contains(q)
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -314,7 +330,28 @@ fun TripsScreen(
                 )
             }
 
-            if (trips.isEmpty()) {
+            if (trips.size > 1 || searchQuery.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("여행 제목·목적지·메모 검색") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "지우기")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (filteredTrips.isEmpty()) {
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
@@ -334,12 +371,16 @@ fun TripsScreen(
                                 modifier = Modifier.size(36.dp),
                             )
                             Text(
-                                text = "아직 등록된 여행이 없어요",
+                                text = if (trips.isEmpty()) "아직 등록된 여행이 없어요" else "검색 조건에 맞는 여행이 없어요",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "새 여행을 직접 만들거나 AI 일정 추천으로 데일리 코스를 바로 시작해 보세요.",
+                                text = if (trips.isEmpty()) {
+                                    "새 여행을 직접 만들거나 AI 일정 추천으로 데일리 코스를 바로 시작해 보세요."
+                                } else {
+                                    "다른 검색어로 다시 찾아보세요."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -347,7 +388,7 @@ fun TripsScreen(
                     }
                 }
             } else {
-                items(trips, key = { it.id }) { trip ->
+                items(filteredTrips, key = { it.id }) { trip ->
                     TripCard(
                         trip = trip,
                         onClick = { onOpenTrip(trip.id) },
@@ -761,18 +802,26 @@ fun TripEditorDialog(
                     }
                 }
 
+                val maxSpotDay = initialTrip?.spots?.maxOfOrNull { it.dayNumber } ?: 0
                 StepperRow(
                     label = "여행 일수",
                     valueText = "${dayCount}일 (${(dayCount - 1).coerceAtLeast(0)}박 ${dayCount}일)",
                     onMinus = { if (dayCount > 1) dayCount-- },
-                    onPlus = { if (dayCount < 21) dayCount++ },
+                    onPlus = { if (dayCount < 30) dayCount++ },
                 )
+                if (maxSpotDay > dayCount) {
+                    Text(
+                        text = "참고: Day ${dayCount + 1}~${maxSpotDay}에 등록된 장소는 Day ${dayCount}(으)로 자동 이동됩니다.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
 
                 StepperRow(
                     label = "여행 인원",
                     valueText = "${travelerCount}명",
                     onMinus = { if (travelerCount > 1) travelerCount-- },
-                    onPlus = { if (travelerCount < 20) travelerCount++ },
+                    onPlus = { if (travelerCount < 30) travelerCount++ },
                 )
 
                 OutlinedTextField(

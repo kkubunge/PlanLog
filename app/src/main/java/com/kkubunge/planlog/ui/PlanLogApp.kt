@@ -248,6 +248,7 @@ fun PlanLogApp(
                                 memo = bm.memo,
                                 imageUrl = bm.imageUrl,
                                 googleMapsUrl = bm.googleMapsUrl,
+                                nextTravelMode = settings.defaultTravelMode,
                             ),
                         )
                         Toast.makeText(context, "'${bm.name}'을(를) Day $dayNumber 일정에 추가했습니다.", Toast.LENGTH_SHORT).show()
@@ -264,6 +265,7 @@ fun PlanLogApp(
                     TripDetailScreen(
                         trip = trip,
                         customTourApiKey = settings.customTourApiKey,
+                        defaultTravelMode = settings.defaultTravelMode,
                         placeSearchClient = placeSearchClient,
                         bookmarks = bookmarks,
                         onSaveBookmark = { repository.addBookmark(it) },
@@ -289,12 +291,12 @@ fun PlanLogApp(
                         onSendAiPrompt = { prompt, focusDay ->
                             val currentHistory = aiChatByTripId[trip.id].orEmpty()
                             val userTurn = AiChatTurn(isUser = true, message = prompt)
-                            val updatedWithUser = currentHistory + userTurn
-                            aiChatByTripId = aiChatByTripId + (trip.id to updatedWithUser)
+                            aiChatByTripId = aiChatByTripId + (trip.id to (currentHistory + userTurn))
                             scope.launch {
                                 isAiAssisting = true
+                                val latestTrip = repository.getTrip(trip.id) ?: trip
                                 val res = aiTripPlannerClient.assistRefineTrip(
-                                    currentTrip = trip,
+                                    currentTrip = latestTrip,
                                     selectedDay = focusDay,
                                     history = currentHistory,
                                     userPrompt = prompt,
@@ -316,7 +318,8 @@ fun PlanLogApp(
                                         )
                                     },
                                 )
-                                aiChatByTripId = aiChatByTripId + (trip.id to (updatedWithUser + aiTurn))
+                                val latestHistory = aiChatByTripId[trip.id].orEmpty()
+                                aiChatByTripId = aiChatByTripId + (trip.id to (latestHistory + aiTurn))
                             }
                         },
                         onApplyAiProposal = { turnId, proposal ->

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -22,6 +23,7 @@ import com.kkubunge.planlog.model.TravelSpot
 import com.kkubunge.planlog.model.TripPlan
 import com.kkubunge.planlog.ui.theme.TripCoverColors
 import com.kkubunge.planlog.util.GeoDistanceUtils
+import com.kkubunge.planlog.util.MemoImageCompressor
 import com.kkubunge.planlog.util.TripDateUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -188,16 +190,7 @@ object TripPdfExporter {
         val writer = PdfPageWriter(document)
         writer.startNewPage()
 
-        // 1. 상단 커버 헤더 배너
-        val headerHeight = 104f
-        val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = coverColorInt }
-        writer.canvas.drawRoundRect(
-            RectF(MARGIN_X, writer.y, PAGE_WIDTH - MARGIN_X, writer.y + headerHeight),
-            12f,
-            12f,
-            bannerPaint,
-        )
-
+        // 1. 상단 커버 헤더 배너 (긴 제목에도 겹치지 않도록 동적 높이 계산)
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 18f
@@ -207,34 +200,55 @@ object TripPdfExporter {
             color = Color.argb(235, 255, 255, 255)
             textSize = 10.5f
         }
-        drawStaticText(writer.canvas, trip.title, titlePaint, MARGIN_X + 16f, writer.y + 14f, CONTENT_WIDTH - 32f)
+        val bannerTextW = CONTENT_WIDTH - 32f
+        val titleLayout = createLayout(trip.title, titlePaint, bannerTextW)
         val periodLine = "${trip.destination}  ·  ${TripDateUtils.formatTripPeriod(trip.startDate, trip.dayCount)}  ·  ${trip.travelerCount}명"
-        drawStaticText(writer.canvas, periodLine, subBannerPaint, MARGIN_X + 16f, writer.y + 44f, CONTENT_WIDTH - 32f)
+        val periodLayout = createLayout(periodLine, subBannerPaint, bannerTextW)
 
         val totalCost = trip.totalEstimatedCostWon
         val perPerson = if (trip.travelerCount > 0) totalCost / trip.travelerCount else totalCost
         val summaryLine = "총 장소 ${trip.spots.size}곳  ·  예상 경비 ${TripDateUtils.formatWon(totalCost)} (1인 ${TripDateUtils.formatWon(perPerson)})"
-        drawStaticText(writer.canvas, summaryLine, subBannerPaint, MARGIN_X + 16f, writer.y + 66f, CONTENT_WIDTH - 32f)
+        val summaryLayout = createLayout(summaryLine, subBannerPaint, bannerTextW)
+
+        val headerHeight = (14f + titleLayout.height + 8f + periodLayout.height + 5f + summaryLayout.height + 14f).coerceAtLeast(100f)
+        val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = coverColorInt }
+        writer.canvas.drawRoundRect(
+            RectF(MARGIN_X, writer.y, PAGE_WIDTH - MARGIN_X, writer.y + headerHeight),
+            12f,
+            12f,
+            bannerPaint,
+        )
+
+        var bannerY = writer.y + 14f
+        drawLayout(writer.canvas, titleLayout, MARGIN_X + 16f, bannerY)
+        bannerY += titleLayout.height + 8f
+        drawLayout(writer.canvas, periodLayout, MARGIN_X + 16f, bannerY)
+        bannerY += periodLayout.height + 5f
+        drawLayout(writer.canvas, summaryLayout, MARGIN_X + 16f, bannerY)
         writer.y += headerHeight + 14f
 
-        // 여행 메모
+        // 여행 메모 (긴 메모도 페이지 단위로 분할)
         if (trip.notes.isNotBlank()) {
             val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(45, 55, 72)
                 textSize = 10f
             }
-            val noteLayout = createLayout(trip.notes, notePaint, CONTENT_WIDTH - 20f)
-            val boxH = noteLayout.height + 16f
-            writer.ensureSpace(boxH + 8f)
+            val paragraphs = trip.notes.lines().filter { it.isNotBlank() }.ifEmpty { listOf(trip.notes) }
             val noteBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(239, 246, 255) }
-            writer.canvas.drawRoundRect(
-                RectF(MARGIN_X, writer.y, PAGE_WIDTH - MARGIN_X, writer.y + boxH),
-                8f,
-                8f,
-                noteBg,
-            )
-            drawLayout(writer.canvas, noteLayout, MARGIN_X + 10f, writer.y + 8f)
-            writer.y += boxH + 12f
+            for (para in paragraphs) {
+                val paraLayout = createLayout(para, notePaint, CONTENT_WIDTH - 20f)
+                val boxH = paraLayout.height + 14f
+                writer.ensureSpace(boxH + 6f)
+                writer.canvas.drawRoundRect(
+                    RectF(MARGIN_X, writer.y, PAGE_WIDTH - MARGIN_X, writer.y + boxH),
+                    8f,
+                    8f,
+                    noteBg,
+                )
+                drawLayout(writer.canvas, paraLayout, MARGIN_X + 10f, writer.y + 7f)
+                writer.y += boxH + 6f
+            }
+            writer.y += 6f
         }
 
         // 2. 일차별 타임라인
@@ -299,6 +313,7 @@ object TripPdfExporter {
             writer.y += 18f
         }
         dayCosts.forEach { (day, cost) ->
+            writer.ensureSpace(18f)
             writer.canvas.drawText(
                 "• Day $day 예상 지출: ${TripDateUtils.formatWon(cost)}",
                 MARGIN_X + 8f,
@@ -309,22 +324,19 @@ object TripPdfExporter {
         }
         writer.y += 10f
 
-        // 4. 준비물 체크리스트
+        // 4. 준비물 체크리스트 (긴 항목 자동 줄바꿈)
         if (trip.checklist.isNotEmpty()) {
             writer.ensureSpace(44f)
             drawSectionTitle(writer.canvas, writer.y, "준비물 체크리스트 (${trip.checklist.count { it.isChecked }}/${trip.checklist.size})")
             writer.y += 22f
 
             trip.checklist.forEach { item ->
-                writer.ensureSpace(18f)
                 val mark = if (item.isChecked) "[완료]" else "[  ]"
-                writer.canvas.drawText(
-                    "$mark  ${item.title}",
-                    MARGIN_X + 8f,
-                    writer.y + 12f,
-                    bodyPaint,
-                )
-                writer.y += 16f
+                val itemLayout = createLayout("$mark  ${item.title}", bodyPaint, CONTENT_WIDTH - 16f)
+                val rowH = itemLayout.height + 5f
+                writer.ensureSpace(rowH)
+                drawLayout(writer.canvas, itemLayout, MARGIN_X + 8f, writer.y)
+                writer.y += rowH
             }
         }
 
@@ -374,6 +386,15 @@ object TripPdfExporter {
         }
     }
 
+    private fun measureMemoImagesHeight(imageCount: Int): Float {
+        if (imageCount <= 0) return 0f
+        val capped = imageCount.coerceAtMost(6)
+        val rows = (capped + 2) / 3
+        val thumbSize = 72f
+        val gap = 6f
+        return rows * thumbSize + (rows - 1) * gap + 6f
+    }
+
     private fun measureSpotCardHeight(spot: TravelSpot): Float {
         val textW = CONTENT_WIDTH - 64f
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -390,6 +411,9 @@ object TripPdfExporter {
         }
         if (spot.memo.isNotBlank()) {
             h += createLayout(spot.memo, subPaint, textW).height + 3f
+        }
+        if (spot.memoImages.isNotEmpty()) {
+            h += measureMemoImagesHeight(spot.memoImages.size)
         }
         if (spot.estimatedCostWon > 0L) {
             h += 14f
@@ -437,7 +461,8 @@ object TripPdfExporter {
             textSize = 9f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val metaText = "${spot.startTime}  ·  ${spot.category.label}"
+        val durationPart = if (spot.durationMinutes > 0) "  ·  ${spot.durationMinutes}분" else ""
+        val metaText = "${spot.startTime}  ·  ${spot.category.label}$durationPart"
         canvas.drawText(metaText, contentX, curY + 9f, metaPaint)
         curY += 16f
 
@@ -468,6 +493,29 @@ object TripPdfExporter {
             val memoLayout = createLayout(spot.memo, memoPaint, textW)
             drawLayout(canvas, memoLayout, contentX, curY)
             curY += memoLayout.height + 3f
+        }
+        if (spot.memoImages.isNotEmpty()) {
+            val thumbSize = 72f
+            val gap = 6f
+            val imgs = spot.memoImages.take(6)
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            imgs.forEachIndexed { idx, dataUrl ->
+                val col = idx % 3
+                val row = idx / 3
+                val left = contentX + col * (thumbSize + gap)
+                val top = curY + 2f + row * (thumbSize + gap)
+                val dst = RectF(left, top, left + thumbSize, top + thumbSize)
+                val bmp = MemoImageCompressor.decodeDataUrlToBitmap(dataUrl)
+                if (bmp != null) {
+                    val side = minOf(bmp.width, bmp.height)
+                    val sx = (bmp.width - side) / 2
+                    val sy = (bmp.height - side) / 2
+                    val src = Rect(sx, sy, sx + side, sy + side)
+                    canvas.drawBitmap(bmp, src, dst, imgPaint)
+                    bmp.recycle()
+                }
+            }
+            curY += measureMemoImagesHeight(imgs.size)
         }
         if (spot.estimatedCostWon > 0L) {
             val costPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
