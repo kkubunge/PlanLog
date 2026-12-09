@@ -1,6 +1,10 @@
 package com.kkubunge.planlog.ui.editor
 
+import android.app.Activity
 import android.app.TimePickerDialog
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,15 +21,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -81,8 +89,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,6 +100,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.kkubunge.planlog.maps.GoogleMapsLinkParser
 import com.kkubunge.planlog.model.PlaceSearchResult
 import com.kkubunge.planlog.model.SavedPlaceBookmark
@@ -959,6 +973,15 @@ fun MapLocationPickerDialog(
         }
     }
 
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val (activityStatusTopDp, activityNavBottomDp) = remember(context, density) {
+        val insets = context.findActivity()?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
+        val statusTopPx = insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+        val navBottomPx = insets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+        with(density) { statusTopPx.toDp() to navBottomPx.toDp() }
+    }
+
     fun runMapSearch() {
         val q = searchQuery.trim()
         if (q.length < 2) return
@@ -986,31 +1009,51 @@ fun MapLocationPickerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true,
+            decorFitsSystemWindows = false,
         ),
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { w ->
+                WindowCompat.setDecorFitsSystemWindows(w, false)
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                w.setDimAmount(0f)
+            }
+        }
+        val composeStatusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val composeNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val safeTopPadding = maxOf(composeStatusTop, activityStatusTopDp)
+        val safeBottomPadding = maxOf(composeNavBottom, activityNavBottomDp, 28.dp)
+
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "닫기")
-                        }
-                    },
-                    title = {
-                        Text(
-                            text = "지도에서 찾기",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    },
-                    actions = {
-                        TextButton(onClick = { confirmCurrentSelection() }) {
-                            Text("이 위치 선택", fontWeight = FontWeight.Bold)
-                        }
-                    },
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TopAppBar(
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        modifier = Modifier.padding(top = safeTopPadding),
+                        navigationIcon = {
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Default.Close, contentDescription = "닫기")
+                            }
+                        },
+                        title = {
+                            Text(
+                                text = "지도에서 찾기",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        },
+                        actions = {
+                            TextButton(onClick = { confirmCurrentSelection() }) {
+                                Text("이 위치 선택", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                    )
+                }
             },
             bottomBar = {
                 Surface(
@@ -1022,9 +1065,13 @@ fun MapLocationPickerDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .imePadding()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = 12.dp,
+                                bottom = 14.dp + safeBottomPadding,
+                            ),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1219,4 +1266,13 @@ fun MapLocationPickerDialog(
             }
         }
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var cur: Context? = this
+    while (cur is ContextWrapper) {
+        if (cur is Activity) return cur
+        cur = cur.baseContext
+    }
+    return null
 }
