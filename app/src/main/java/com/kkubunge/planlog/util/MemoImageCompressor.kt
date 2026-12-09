@@ -30,7 +30,7 @@ object MemoImageCompressor {
                         ExifInterface.ORIENTATION_NORMAL,
                     )
                 }
-            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
