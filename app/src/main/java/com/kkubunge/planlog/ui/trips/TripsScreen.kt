@@ -1,3 +1,4 @@
+
 package com.kkubunge.planlog.ui.trips
 
 import android.app.DatePickerDialog
@@ -198,37 +199,86 @@ fun TripsScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Button(
-                        onClick = { showCreateDialog = true },
+                        onClick = { showAiDialog = true },
+                        enabled = !isGeneratingAi,
                         shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = Color.White,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp),
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("새 여행 만들기", fontWeight = FontWeight.Bold, maxLines = 1)
+                        if (isGeneratingAi) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "생성 중...",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "AI 일정",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { showCreateDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "새 여행",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     FilledTonalButton(
                         onClick = onOpenBookmarks,
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp),
                     ) {
-                        Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = if (bookmarkCount > 0) "북마크 ($bookmarkCount)" else "북마크",
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -257,14 +307,6 @@ fun TripsScreen(
                 HeroPlannerCard(
                     tripCount = trips.size,
                     totalSpots = trips.sumOf { it.spots.size },
-                    isGeneratingAi = isGeneratingAi,
-                    onOpenAiGenerator = { showAiDialog = true },
-                    onCreateTrip = { showCreateDialog = true },
-                )
-            }
-
-            item {
-                SyncStatusBanner(
                     syncStatus = syncStatus,
                     lastSyncedAt = lastSyncedAt,
                     onSyncNow = onSyncNow,
@@ -380,14 +422,16 @@ fun TripsScreen(
 }
 
 @Composable
-private fun SyncStatusBanner(
+private fun HeroPlannerCard(
+    tripCount: Int,
+    totalSpots: Int,
     syncStatus: SyncStatus,
     lastSyncedAt: Long,
     onSyncNow: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val isSyncing = syncStatus is SyncStatus.Syncing
-    val label = when (syncStatus) {
+    val syncLabel = when (syncStatus) {
         is SyncStatus.NeedsConfig -> "PC와 실시간 연동하기 · 눌러서 GitHub 연결"
         is SyncStatus.Syncing -> syncStatus.message
         is SyncStatus.Error -> "동기화 오류: ${syncStatus.message}"
@@ -407,65 +451,6 @@ private fun SyncStatusBanner(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = when (syncStatus) {
-            is SyncStatus.Error -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-            is SyncStatus.NeedsConfig -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-            else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable {
-                if (syncStatus is SyncStatus.NeedsConfig) onOpenSettings() else onSyncNow()
-            },
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                if (isSyncing) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Sync,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                text = if (syncStatus is SyncStatus.NeedsConfig) "연결" else "동기화",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HeroPlannerCard(
-    tripCount: Int,
-    totalSpots: Int,
-    isGeneratingAi: Boolean,
-    onOpenAiGenerator: () -> Unit,
-    onCreateTrip: () -> Unit,
-) {
     ElevatedCard(
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth(),
@@ -492,35 +477,59 @@ private fun HeroPlannerCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.88f),
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = when (syncStatus) {
+                        is SyncStatus.Error -> Color(0xFFE76F51).copy(alpha = 0.85f)
+                        else -> Color.White.copy(alpha = 0.16f)
+                    },
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isSyncing) {
+                            if (syncStatus is SyncStatus.NeedsConfig) onOpenSettings() else onSyncNow()
+                        },
                 ) {
-                    Button(
-                        onClick = onOpenAiGenerator,
-                        enabled = !isGeneratingAi,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF154E7A),
-                        ),
-                        modifier = Modifier.weight(1f),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        if (isGeneratingAi) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("AI 생성 중...", fontWeight = FontWeight.Bold)
-                        } else {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("AI 일정 만들기", fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Sync,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Text(
+                                text = syncLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                    }
-                    OutlinedButton(
-                        onClick = onCreateTrip,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    ) {
-                        Text("직접 작성")
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (syncStatus is SyncStatus.NeedsConfig) "연결" else "동기화",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
                     }
                 }
             }
