@@ -663,25 +663,27 @@ fun SpotEditorSheet(
                         scope.launch {
                             isParsing = true
                             val parsed = GoogleMapsLinkParser.parseSharedText(linkInput)
-                            isParsing = false
                             if (parsed != null) {
                                 if (parsed.title.isNotBlank()) title = parsed.title
+                                if (parsed.address.isNotBlank()) address = parsed.address
                                 if (parsed.latitude != null && parsed.longitude != null) {
                                     latitude = parsed.latitude
                                     longitude = parsed.longitude
                                     previewMapFocusKey++
-                                    val resolvedAddr = placeSearchClient.reverseGeocode(parsed.latitude, parsed.longitude)
-                                    if (resolvedAddr.isNotBlank() && address.isBlank()) {
-                                        address = resolvedAddr
+                                    if (address.isBlank()) {
+                                        val resolvedAddr = placeSearchClient.reverseGeocode(parsed.latitude, parsed.longitude)
+                                        if (resolvedAddr.isNotBlank()) {
+                                            address = resolvedAddr
+                                        }
                                     }
                                 }
                                 if (parsed.sourceUrl.isNotBlank()) googleMapsUrl = parsed.sourceUrl
                                 linkStatusMessage = "구글 지도 링크에서 장소 정보를 가져왔습니다."
-                                showLinkDialog = false
                             } else {
                                 linkStatusMessage = "좌표나 장소 정보를 찾지 못했습니다."
-                                showLinkDialog = false
                             }
+                            isParsing = false
+                            showLinkDialog = false
                         }
                     },
                 ) {

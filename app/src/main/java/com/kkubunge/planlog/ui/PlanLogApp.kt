@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -119,10 +121,25 @@ fun PlanLogApp(
 
     LaunchedEffect(sharedPayload?.requestId) {
         val payload = sharedPayload ?: return@LaunchedEffect
-        val parsed = GoogleMapsLinkParser.parseSharedText(payload.rawText)
+        val parsed = GoogleMapsLinkParser.parseSharedText(payload.rawText, payload.subject)
         onConsumeSharedText()
         if (parsed != null) {
-            parsedSharedPlace = parsed
+            val enriched = if (
+                (parsed.address.isBlank() || parsed.title == "구글 지도 공유 장소") &&
+                parsed.latitude != null &&
+                parsed.longitude != null
+            ) {
+                val (revName, revAddr) = runCatching {
+                    placeSearchClient.reverseGeocodePlace(parsed.latitude, parsed.longitude)
+                }.getOrDefault("" to "")
+                parsed.copy(
+                    title = if (parsed.title == "구글 지도 공유 장소" && revName.isNotBlank()) revName else parsed.title,
+                    address = parsed.address.ifBlank { revAddr },
+                )
+            } else {
+                parsed
+            }
+            parsedSharedPlace = enriched
         }
     }
 
@@ -379,11 +396,12 @@ fun PlanLogApp(
                 trips = trips,
                 existingBookmarkGroups = existingBookmarkGroups,
                 onDismiss = { parsedSharedPlace = null },
-                onImport = { targetTripId, dayNum, customTitle ->
+                onImport = { targetTripId, dayNum, customTitle, customAddress ->
                     val spot = TravelSpot(
                         dayNumber = dayNum,
                         title = customTitle.ifBlank { shared.title },
                         category = SpotCategory.SIGHTSEEING,
+                        address = customAddress.trim().ifBlank { shared.address },
                         latitude = shared.latitude,
                         longitude = shared.longitude,
                         googleMapsUrl = shared.sourceUrl,
@@ -394,11 +412,12 @@ fun PlanLogApp(
                     parsedSharedPlace = null
                     currentScreen = AppScreen.TripDetail(targetTripId)
                 },
-                onSaveToBookmark = { customTitle, groupName ->
+                onSaveToBookmark = { customTitle, customAddress, groupName ->
                     val bm = SavedPlaceBookmark(
                         name = customTitle.ifBlank { shared.title },
                         category = SpotCategory.SIGHTSEEING,
                         groupName = groupName.trim(),
+                        address = customAddress.trim().ifBlank { shared.address },
                         latitude = shared.latitude,
                         longitude = shared.longitude,
                         googleMapsUrl = shared.sourceUrl,
@@ -495,10 +514,11 @@ private fun SharedPlaceImportDialog(
     trips: List<com.kkubunge.planlog.model.TripPlan>,
     existingBookmarkGroups: List<String>,
     onDismiss: () -> Unit,
-    onImport: (tripId: String, dayNumber: Int, title: String) -> Unit,
-    onSaveToBookmark: (title: String, groupName: String) -> Unit,
+    onImport: (tripId: String, dayNumber: Int, title: String, address: String) -> Unit,
+    onSaveToBookmark: (title: String, address: String, groupName: String) -> Unit,
 ) {
     var title by remember(shared) { mutableStateOf(shared.title) }
+    var address by remember(shared) { mutableStateOf(shared.address) }
     var bookmarkGroup by remember(shared) { mutableStateOf("") }
     var selectedTripId by remember(trips) { mutableStateOf(trips.firstOrNull()?.id.orEmpty()) }
     val selectedTrip = trips.firstOrNull { it.id == selectedTripId }
@@ -506,14 +526,24 @@ private fun SharedPlaceImportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("구글 지도 장소 일정에 추가", fontWeight = FontWeight.Bold) },
+        title = { Text("구글 지도 장소 가져오기", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("장소 이름") },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("주소") },
+                    maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -576,13 +606,13 @@ private fun SharedPlaceImportDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
                     enabled = title.trim().isNotEmpty(),
-                    onClick = { onSaveToBookmark(title.trim(), bookmarkGroup.trim()) },
+                    onClick = { onSaveToBookmark(title.trim(), address.trim(), bookmarkGroup.trim()) },
                 ) {
                     Text("북마크 저장")
                 }
                 Button(
                     enabled = selectedTrip != null && title.trim().isNotEmpty(),
-                    onClick = { onImport(selectedTripId, selectedDay, title.trim()) },
+                    onClick = { onImport(selectedTripId, selectedDay, title.trim(), address.trim()) },
                 ) {
                     Text("일정에 추가")
                 }

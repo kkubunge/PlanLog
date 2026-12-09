@@ -1110,22 +1110,24 @@ private fun BookmarkEditorDialog(
                         scope.launch {
                             isParsing = true
                             val parsed = GoogleMapsLinkParser.parseSharedText(linkInput)
-                            isParsing = false
                             if (parsed != null) {
                                 if (parsed.title.isNotBlank()) title = parsed.title
+                                if (parsed.address.isNotBlank()) address = parsed.address
                                 if (parsed.latitude != null && parsed.longitude != null) {
                                     latitude = parsed.latitude
                                     longitude = parsed.longitude
                                     previewMapFocusKey++
-                                    val (resolvedName, resolvedAddr) = placeSearchClient.reverseGeocodePlace(
-                                        parsed.latitude,
-                                        parsed.longitude,
-                                    )
-                                    if (title.isBlank() && resolvedName.isNotBlank()) {
-                                        title = resolvedName
-                                    }
-                                    if (resolvedAddr.isNotBlank() && address.isBlank()) {
-                                        address = resolvedAddr
+                                    if (address.isBlank() || title.isBlank() || title == "구글 지도 공유 장소") {
+                                        val (resolvedName, resolvedAddr) = placeSearchClient.reverseGeocodePlace(
+                                            parsed.latitude,
+                                            parsed.longitude,
+                                        )
+                                        if ((title.isBlank() || title == "구글 지도 공유 장소") && resolvedName.isNotBlank()) {
+                                            title = resolvedName
+                                        }
+                                        if (address.isBlank() && resolvedAddr.isNotBlank()) {
+                                            address = resolvedAddr
+                                        }
                                     }
                                 }
                                 if (parsed.sourceUrl.isNotBlank()) googleMapsUrl = parsed.sourceUrl
@@ -1133,6 +1135,7 @@ private fun BookmarkEditorDialog(
                             } else {
                                 statusMessage = "좌표나 장소 정보를 찾지 못했습니다."
                             }
+                            isParsing = false
                             showLinkDialog = false
                         }
                     },

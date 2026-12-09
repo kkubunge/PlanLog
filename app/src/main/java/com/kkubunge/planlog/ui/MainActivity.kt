@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class SharedMapTextPayload(
     val requestId: Long,
     val rawText: String,
+    val subject: String = "",
 )
 
 class MainActivity : ComponentActivity() {
@@ -64,10 +65,12 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.action == Intent.ACTION_SEND) {
             val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-            if (text.isNotEmpty()) {
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+            if (text.isNotEmpty() || subject.isNotEmpty()) {
                 _sharedText.value = SharedMapTextPayload(
                     requestId = System.currentTimeMillis(),
-                    rawText = text,
+                    rawText = text.ifEmpty { subject },
+                    subject = subject,
                 )
             }
         }

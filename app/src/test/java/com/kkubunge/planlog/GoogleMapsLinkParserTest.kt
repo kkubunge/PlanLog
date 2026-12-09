@@ -33,8 +33,46 @@ class GoogleMapsLinkParserTest {
         val parsed = GoogleMapsLinkParser.parseStatic(text)
         assertNotNull(parsed)
         assertEquals("용두암", parsed!!.title)
+        assertEquals("제주특별자치도 제주시", parsed.address)
         assertEquals(33.51621, parsed.latitude!!, 0.0001)
         assertEquals(126.51205, parsed.longitude!!, 0.0001)
+    }
+
+    @Test
+    fun splitsInternationalAddressAttachedToTitle() {
+        val text = "고텐바 프리미엄 아웃렛 1312 Fukasawa, Gotemba, Shizuoka 412-0023 일본\nhttps://maps.app.goo.gl/example"
+        val parsed = GoogleMapsLinkParser.parseStatic(text)
+        assertNotNull(parsed)
+        assertEquals("고텐바 프리미엄 아웃렛", parsed!!.title)
+        assertEquals("1312 Fukasawa, Gotemba, Shizuoka 412-0023 일본", parsed.address)
+    }
+
+    @Test
+    fun splitsUrlEncodedPlaceNameAndAddressWithComma() {
+        val url = "https://www.google.com/maps/place/%EA%B3%A0%ED%85%90%EB%B0%94+%ED%94%84%EB%A6%AC%EB%AF%B8%EC%97%84+%EC%95%84%EC%9B%83%EB%A0%9B,+1312+Fukasawa,+Gotemba,+Shizuoka+412-0023/@35.307,138.965,15z"
+        val parsed = GoogleMapsLinkParser.parseStatic(url)
+        assertNotNull(parsed)
+        assertEquals("고텐바 프리미엄 아웃렛", parsed!!.title)
+        assertEquals("1312 Fukasawa, Gotemba, Shizuoka 412-0023", parsed.address)
+    }
+
+    @Test
+    fun extractsTitleAndAddressFromOgTitleAndSubject() {
+        val (title1, addr1) = GoogleMapsLinkParser.extractTitleAndAddress(
+            rawText = "https://maps.app.goo.gl/abc",
+            resolvedUrl = "https://www.google.com/maps/place/Test/@35.307,138.965,15z",
+            ogTitle = "고텐바 프리미엄 아웃렛 · 1312 Fukasawa, Gotemba, Shizuoka 412-0023 일본 - Google 지도",
+        )
+        assertEquals("고텐바 프리미엄 아웃렛", title1)
+        assertEquals("1312 Fukasawa, Gotemba, Shizuoka 412-0023 일본", addr1)
+
+        val (title2, addr2) = GoogleMapsLinkParser.splitPlaceNameAndAddress("경복궁 서울특별시 종로구 사직로 161")
+        assertEquals("경복궁", title2)
+        assertEquals("서울특별시 종로구 사직로 161", addr2)
+
+        val (title3, addr3) = GoogleMapsLinkParser.splitPlaceNameAndAddress("스타벅스 1호점")
+        assertEquals("스타벅스 1호점", title3)
+        assertEquals("", addr3)
     }
 
     @Test
