@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,6 +81,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -884,6 +887,7 @@ data class PickedMapLocation(
     val isFromSearch: Boolean = false,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapLocationPickerDialog(
     initialQuery: String = "",
@@ -895,6 +899,8 @@ fun MapLocationPickerDialog(
     onConfirm: (PickedMapLocation) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf(initialQuery) }
     var searchResults by remember { mutableStateOf<List<PlaceSearchResult>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
@@ -908,9 +914,56 @@ fun MapLocationPickerDialog(
     var pickedFromSearch by remember { mutableStateOf(false) }
     var reverseGeocodeJob by remember { mutableStateOf<Job?>(null) }
 
+    fun confirmCurrentSelection() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        onConfirm(
+            PickedMapLocation(
+                name = selectedName,
+                address = selectedAddress,
+                latitude = pickedPin.first,
+                longitude = pickedPin.second,
+                category = selectedCategory,
+                imageUrl = selectedImageUrl,
+                isFromSearch = pickedFromSearch,
+            ),
+        )
+    }
+
+    fun selectSearchResult(item: PlaceSearchResult, confirmImmediately: Boolean = false) {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        reverseGeocodeJob?.cancel()
+        val lat = item.latitude ?: pickedPin.first
+        val lng = item.longitude ?: pickedPin.second
+        pickedPin = lat to lng
+        pinFocusKey++
+        selectedName = item.name
+        selectedAddress = item.address
+        selectedCategory = item.category
+        selectedImageUrl = item.imageUrl
+        pickedFromSearch = true
+        searchResults = emptyList()
+        if (confirmImmediately) {
+            onConfirm(
+                PickedMapLocation(
+                    name = item.name,
+                    address = item.address,
+                    latitude = lat,
+                    longitude = lng,
+                    category = item.category,
+                    imageUrl = item.imageUrl,
+                    isFromSearch = true,
+                ),
+            )
+        }
+    }
+
     fun runMapSearch() {
         val q = searchQuery.trim()
         if (q.length < 2) return
+        focusManager.clearFocus()
+        keyboardController?.hide()
         scope.launch {
             isSearching = true
             searchResults = placeSearchClient.searchPlaces(q, customTourApiKey)
@@ -933,51 +986,104 @@ fun MapLocationPickerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
+            decorFitsSystemWindows = true,
         ),
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "닫기")
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = "지도에서 찾기",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    actions = {
+                        TextButton(onClick = { confirmCurrentSelection() }) {
+                            Text("이 위치 선택", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                Surface(
+                    tonalElevation = 4.dp,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = selectedName.ifBlank { "지도를 탭해 핀을 이동하세요" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = selectedAddress.ifBlank {
+                                        String.format(Locale.US, "좌표: %.5f, %.5f", pickedPin.first, pickedPin.second)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { confirmCurrentSelection() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (selectedName.isNotBlank()) "'$selectedName' 위치로 선택" else "이 위치 선택",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .padding(innerPadding),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "닫기")
-                    }
-                    Text("지도에서 찾기", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Button(
-                        onClick = {
-                            onConfirm(
-                                PickedMapLocation(
-                                    name = selectedName,
-                                    address = selectedAddress,
-                                    latitude = pickedPin.first,
-                                    longitude = pickedPin.second,
-                                    category = selectedCategory,
-                                    imageUrl = selectedImageUrl,
-                                    isFromSearch = pickedFromSearch,
-                                ),
-                            )
-                        },
-                    ) { Text("이 위치 선택") }
-                }
-
                 // 상단 지도 내 장소 검색바
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     OutlinedTextField(
                         value = searchQuery,
@@ -999,64 +1105,20 @@ fun MapLocationPickerDialog(
                     )
                 }
 
-                if (searchResults.isNotEmpty()) {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 150.dp)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                    ) {
-                        items(searchResults.take(6)) { item ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        reverseGeocodeJob?.cancel()
-                                        if (item.latitude != null && item.longitude != null) {
-                                            pickedPin = item.latitude to item.longitude
-                                            pinFocusKey++
-                                        }
-                                        selectedName = item.name
-                                        selectedAddress = item.address
-                                        selectedCategory = item.category
-                                        selectedImageUrl = item.imageUrl
-                                        pickedFromSearch = true
-                                        searchResults = emptyList()
-                                    },
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    Text(
-                                        text = "${item.name} (${item.source})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (item.address.isNotBlank()) {
-                                        Text(
-                                            text = item.address,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
                     PlanLogMapView(
                         spots = emptyList(),
                         pickedPin = pickedPin,
                         pinFocusKey = pinFocusKey,
                         showSelectedOverlay = false,
                         onMapTap = { lat, lng ->
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            searchResults = emptyList()
                             pickedPin = lat to lng
                             reverseGeocodeJob?.cancel()
                             reverseGeocodeJob = scope.launch {
@@ -1072,29 +1134,86 @@ fun MapLocationPickerDialog(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
-                }
 
-                Surface(
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        Text(
-                            text = selectedName.ifBlank { "지도를 탭해 핀을 이동하세요" },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = selectedAddress.ifBlank {
-                                String.format(Locale.US, "좌표: %.5f, %.5f", pickedPin.first, pickedPin.second)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (searchResults.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            shadowElevation = 6.dp,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                contentPadding = PaddingValues(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 200.dp),
+                            ) {
+                                items(searchResults.take(6)) { item ->
+                                    val isCurrentItem = selectedName == item.name && selectedAddress == item.address
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isCurrentItem) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                        },
+                                        border = if (isCurrentItem) {
+                                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { selectSearchResult(item, confirmImmediately = false) },
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${item.name} (${item.source})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (item.address.isNotBlank()) {
+                                                    Text(
+                                                        text = item.address,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.clickable {
+                                                    selectSearchResult(item, confirmImmediately = true)
+                                                },
+                                            ) {
+                                                Text(
+                                                    text = "선택",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
